@@ -13,7 +13,6 @@ built on GOTTH+, and end-to-end tests in more than one browser.
 | Change | What to do |
 |---|---|
 | **Go 1.27.5** is required. | Update Go, `go.mod`, and the Go image in your Dockerfile and CI. |
-| `optimistic.OptimisticFlip` is now `optimistic.Flip`. The old name is gone. | Rename the calls; the arguments and the result are the same. |
 | **`AllowedHosts` is required in production.** The server does not start without it, and answers 421 to any other host. | Set it to your hostnames, e.g. `AllowedHosts=example.com,www.example.com`. `/healthz` is exempt. |
 | **The server listens on `127.0.0.1`** instead of every interface. | Behind a proxy on the same machine, nothing. In a container, or where another machine connects, set `ListenHost=0.0.0.0`. |
 | `app.NewHandler(env, db, c)` is `app.NewHandler(env, app.Deps{DB: db, Cache: c, Background: tasks})` and returns an error too. | Update `main.go` and your tests; see `newHandler` in `cmd/server/testutil_test.go`. |
@@ -26,6 +25,11 @@ built on GOTTH+, and end-to-end tests in more than one browser.
 | `static/input.css` and dotfiles under `static/` answer 404. | Nothing, unless you served one on purpose. |
 | The end-to-end harness takes a browser: `newPage(t, b)`, `newE2EApp(t, b)`. | Wrap each browser test in `inEachBrowser(t, func(t *testing.T, b engine) { ... })`. |
 | The end-to-end tests run in Chromium **and Firefox** by default. | Run `make e2e-install` again, or set `E2E_BROWSERS=chromium`. In CI all three engines always run. |
+
+### Deprecated
+
+- `optimistic.OptimisticFlip` is now `optimistic.Flip`. The old name still works in 1.1, but it **will be removed in a
+  future version**: rename the calls. The arguments and the result are the same.
 
 ### Added
 

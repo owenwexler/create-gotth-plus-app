@@ -15,7 +15,8 @@ New projects are GOTTH+ 1.1.
 - **The app listens on `127.0.0.1`** unless `ListenHost` says otherwise. The generated Dockerfile sets `0.0.0.0`.
 - The browser tests run in **Chromium and Firefox**, or what `E2E_BROWSERS` picks (also `blood`, a running Blood
   Browser). The generated CI workflow runs Chromium, Firefox and WebKit, always.
-- `optimistic.OptimisticFlip` is `optimistic.Flip`.
+- `optimistic.OptimisticFlip` is now `optimistic.Flip`. The old name is deprecated: it still works, and will be removed
+  in a future version.
 - CSRF protection is per route: wrap each route that serves a page or changes something in `web(...)`. With
   sign-in, `web(...)` also loads the session and the user.
 - `app.NewHandler` takes `app.Deps` and returns an error too.

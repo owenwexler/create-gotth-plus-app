@@ -22,3 +22,12 @@ func TestFlip(t *testing.T) {
 		}
 	}
 }
+
+// The deprecated name keeps working until it is removed.
+func TestOptimisticFlipIsFlip(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		if got, want := OptimisticFlip("liked", on), Flip("liked", on); got != want {
+			t.Errorf("OptimisticFlip(%v) = %s, want %s", on, got, want)
+		}
+	}
+}

@@ -27,3 +27,9 @@ func Flip(key string, current bool) string {
 
 	return string(config)
 }
+
+// OptimisticFlip is the old name of Flip.
+//
+// Deprecated: use Flip, which takes the same arguments and returns the same config. OptimisticFlip will be
+// removed in a future version.
+func OptimisticFlip(key string, current bool) string { return Flip(key, current) }
