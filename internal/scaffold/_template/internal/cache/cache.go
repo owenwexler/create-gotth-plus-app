@@ -8,6 +8,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -29,8 +30,12 @@ type Cache interface {
 	Close() error
 }
 
+// errCaller is wrapped by errors that are the caller's mistake (a ttl that is not positive, a key the
+// server cannot store). They say nothing about the server, so the breaker does not count them.
+var errCaller = errors.New("cache: invalid call")
+
 // errTTL is returned by Set for a ttl that is not positive.
-var errTTL = errors.New("cache: ttl must be positive")
+var errTTL = fmt.Errorf("%w: ttl must be positive", errCaller)
 
 // Disabled returns a Cache that stores nothing: Get always misses, and every other method does
 // nothing. Connect returns it when CacheURL is empty, and tests can pass it to app.NewHandler.

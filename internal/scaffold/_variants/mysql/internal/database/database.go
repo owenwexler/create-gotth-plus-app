@@ -1,3 +1,4 @@
+// Package database opens the app's database.
 package database
 
 import (
@@ -8,11 +9,21 @@ import (
 	"gorm.io/gorm"
 )
 
+// preparedStatements is how many different statements are kept prepared.
+const preparedStatements = 500
+
 // ConnectDb opens a connection pool to the MySQL database at dsn, in go-sql-driver/mysql's format,
 // for example user:password@tcp(localhost:3306)/app?parseTime=true&charset=utf8mb4&loc=UTC.
 // parseTime=true is required: the models use time.Time.
 func ConnectDb(dsn string) (*gorm.DB, error) {
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+		Logger: queryLogger{},
+		// Connections keep their prepared statements, which saves a round trip per query. Capped, because an
+		// IN list of another length is another statement.
+		PrepareStmt:        true,
+		PrepareStmtMaxSize: preparedStatements,
+		PrepareStmtTTL:     time.Hour,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}

@@ -30,7 +30,7 @@ func NewExampleRepository(db *gorm.DB) ExampleRepository {
 func (r *exampleRepository) GetAll(ctx context.Context, page int) ([]model.Example, error) {
 	var examples []model.Example
 
-	if err := r.db.WithContext(ctx).Scopes(Paginate(page, ConstantPageSize)).Order("created_at DESC").Find(&examples).Error; err != nil {
+	if err := r.db.WithContext(ctx).Scopes(Paginate(page, DefaultPageSize)).Order("created_at DESC").Find(&examples).Error; err != nil {
 		return nil, err
 	}
 

@@ -6,7 +6,7 @@ This is to be a command-line utility to scaffold a new app using the opinionated
 
 # The Opinions: What Parts Of The Stack Do We Want To Keep No Matter What 
 * Go 
-** Go is the backbone of this stack and is a must.  1.27.4 earliest supported version for security reasons
+** Go is the backbone of this stack and is a must.  1.27.5 earliest supported version for security reasons
 * Templ 
 ** Templ is another critical part of the stack and must be supported 
 * Tailwind
@@ -58,7 +58,7 @@ This is to be a command-line utility to scaffold a new app using the opinionated
 
 # Also Worth Having
 * **Non-interactive flags** for every prompt (`--db=postgres --yes` etc), so CI and AI agents can run it without a terminal. create-t3-app has `--CI` for this.
-* **Prerequisite check** at start: Go ≥ 1.27.4, `templ`, `tailwindcss` v4, `git`, `curl`, `openssl` (used by `download-js.sh`), `make`, a C compiler only when CGO SQLite is chosen, Docker only when Postgres/MySQL + compose is chosen. Warn with install links instead of failing late.
+* **Prerequisite check** at start: Go ≥ 1.27.5, `templ`, `tailwindcss` v4, `git`, `curl`, `openssl` (used by `download-js.sh`), `make`, a C compiler only when CGO SQLite is chosen, Docker only when Postgres/MySQL + compose is chosen. Warn with install links instead of failing late.
 * **Refuse to write into a non-empty directory** unless `--force`.
 * **Summary screen** of all answers before generating.
 
@@ -214,7 +214,7 @@ Each one conflicts with something you listed as non-negotiable, so each needs a 
 | **Go module path** (separate from project name) | `go.mod` says `github.com/owenwexler/gotth-plus`, and every import uses it. Project `my-app` might live at `github.com/acme/my-app`. | `github.com/<git user>/<project>` |
 | **SQLite driver: CGO or pure Go** (SQLite only) | `mattn/go-sqlite3` needs a C compiler and blocks `CGO_ENABLED=0` / distroless images. SECURITY.md already mentions `modernc.org/sqlite` (GORM driver: `glebarez/sqlite`). | pure Go |
 | **htmx 2 or 4** | See above. | 2 |
-| **Include Playwright E2E tests?** | `make setup` downloads Chromium (large). Some people won't want it. | yes |
+| **Include Playwright E2E tests?** | `make setup` downloads Chromium and Firefox (large). Some people won't want it. | yes |
 | **Download axe-core for the accessibility test?** | It is skipped without `cmd/server/testdata/axe.min.js`. The CLI could fetch it. | yes |
 | **Download and commit the JS libraries now?** | README and SECURITY.md both say to delete the `static/js/*.min.js` line from `.gitignore` in your own app. The CLI can do this, pin versions, and record the sha384 hashes. | yes |
 | **Live reload: templ proxy or air** | Both are in the Makefile. Could keep both and skip this prompt. | templ proxy |
@@ -227,7 +227,7 @@ Each one conflicts with something you listed as non-negotiable, so each needs a 
 
 Also worth having:
 * **Non-interactive flags** for every prompt (`--db=postgres --orm=sqlx --auth=none --blank --yes`), so CI and AI agents can run it without a terminal. create-t3-app has `--CI` for this.
-* **Prerequisite check** at start: Go ≥ 1.27.4, `templ`, `tailwindcss` v4, `git`, `curl`, `openssl` (used by `download-js.sh`), `make`, a C compiler only when CGO SQLite is chosen, Docker only when Postgres/MySQL + compose is chosen. Warn with install links instead of failing late.
+* **Prerequisite check** at start: Go ≥ 1.27.5, `templ`, `tailwindcss` v4, `git`, `curl`, `openssl` (used by `download-js.sh`), `make`, a C compiler only when CGO SQLite is chosen, Docker only when Postgres/MySQL + compose is chosen. Warn with install links instead of failing late.
 * **Refuse to write into a non-empty directory** unless `--force`.
 * **Summary screen** of all answers before generating.
 

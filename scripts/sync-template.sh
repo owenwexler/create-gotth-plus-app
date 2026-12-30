@@ -25,8 +25,10 @@ git -C "$SRC" archive --format=tar "$REF" | tar -x -C "$DEST"
 # it; renaming go.mod keeps embed working. The generator renames it back.
 mv "$DEST/go.mod" "$DEST/go.mod.tmpl"
 
-# commit and date, printed by the CLI so users know which gotth-plus they got
-printf '%s %s\n' "$(git -C "$SRC" rev-parse --short "$REF")" "$(git -C "$SRC" log -1 --format=%cs "$REF")" \
+# release, commit and date, printed by the CLI so users know which gotth-plus they got. The release is the
+# newest one in the changelog.
+RELEASE="$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' "$DEST/CHANGELOG.md" | head -n 1)"
+printf '%s %s %s\n' "$RELEASE" "$(git -C "$SRC" rev-parse --short "$REF")" "$(git -C "$SRC" log -1 --format=%cs "$REF")" \
   > "$DEST/.gotth-plus-version"
 
 echo "synced $(cat "$DEST/.gotth-plus-version") from $SRC into $DEST"

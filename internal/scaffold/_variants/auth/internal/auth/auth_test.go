@@ -1,6 +1,10 @@
 package auth
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 func TestKeyLimiter(t *testing.T) {
 	l := NewKeyLimiter(1e9, 2) // practically no refill during the test
@@ -12,6 +16,24 @@ func TestKeyLimiter(t *testing.T) {
 	}
 	if !l.Allow("bob@example.com") {
 		t.Error("another key is limited too")
+	}
+}
+
+// The table of keys is capped: past the cap, new keys share a fixed set of buckets.
+func TestKeyLimiterIsCapped(t *testing.T) {
+	l := NewKeyLimiter(time.Hour, 1)
+	l.max = 10
+	for i := range 5 * overflowKeys {
+		l.Allow(fmt.Sprintf("user%d@example.com", i))
+	}
+	if got := len(l.keys); got > l.max+overflowKeys {
+		t.Errorf("%d keys kept, want at most %d", got, l.max+overflowKeys)
+	}
+	if l.Allow("one-more@example.com") {
+		t.Error("a new key gets a fresh burst although every shared bucket is empty")
+	}
+	if l.Allow("user0@example.com") {
+		t.Error("a key from before the cap lost its bucket")
 	}
 }
 

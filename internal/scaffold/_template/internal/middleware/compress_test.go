@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,5 +114,35 @@ func TestFlushBeforeWriteKeepsEncodingHeader(t *testing.T) {
 	body, _ := io.ReadAll(zr)
 	if string(body) != strings.Repeat("hello ", 200) {
 		t.Error("decoded body mismatch")
+	}
+}
+
+// Small bodies cost more to compress than they save, and a handler may send bytes it compressed
+// itself.
+func TestCompressLeavesAlone(t *testing.T) {
+	for name, tt := range map[string]struct {
+		encoding string
+		body     string
+	}{
+		"a small body":              {"", `{"data":[],"error":null}`},
+		"an already compressed one": {"br", strings.Repeat("x", 4000)},
+	} {
+		h := Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if tt.encoding != "" {
+				w.Header().Set("Content-Encoding", tt.encoding)
+			}
+			w.WriteHeader(http.StatusTeapot)
+			for chunk := range slices.Chunk([]byte(tt.body), 7) {
+				w.Write(chunk)
+			}
+		}))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip, br")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusTeapot || rec.Header().Get("Content-Encoding") != tt.encoding || rec.Body.String() != tt.body {
+			t.Errorf("%s: status %d, encoding %q, %d bytes", name, rec.Code, rec.Header().Get("Content-Encoding"), rec.Body.Len())
+		}
 	}
 }

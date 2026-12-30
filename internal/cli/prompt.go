@@ -165,7 +165,7 @@ func (p prompter) askRest(ctx context.Context, o *options.Options, given map[str
 	if !given["e2e"] {
 		project = append(project, huh.NewConfirm().
 			Title("Include the Playwright end-to-end tests?").
-			Description("Browser tests, including the checks that enforce the strict CSP (no third-party requests), focus rings and an axe scan. They need Chromium.").
+			Description("Browser tests, including the checks that enforce the strict CSP (no third-party requests), focus rings and an axe scan. They run in Chromium and Firefox, and in CI in WebKit too.").
 			Value(&o.E2E))
 	}
 	if !given["live-reload"] {
@@ -200,7 +200,7 @@ func (p prompter) askRest(ctx context.Context, o *options.Options, given map[str
 	}{
 		{"js", "Download and commit the JS libraries?", "htmx (with its preload extension), Alpine (CSP build) and hx-optimistic, with their versions and SHA-384 hashes recorded in README.md, so production serves reviewed copies.", &o.CommitJS},
 		{"git", "Initialize git and make a first commit?", "Skipped when the project is inside an existing repository.", &o.Git},
-		{"setup", "Run make setup now?", "Downloads the Go modules and the JS libraries (and Chromium, a few hundred MB, for the E2E tests), and builds once.", &o.Setup},
+		{"setup", "Run make setup now?", "Downloads the Go modules and the JS libraries (and Chromium and Firefox, a few hundred MB, for the E2E tests), and builds once.", &o.Setup},
 	} {
 		if !given[q.flag] {
 			after = append(after, huh.NewConfirm().Title(q.title).Description(q.desc).Value(q.value))

@@ -3,6 +3,7 @@ package cache
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -250,5 +251,20 @@ func TestMemcachedDownFallsBackToFetch(t *testing.T) {
 	}
 	if err := c.Ping(context.Background()); err == nil {
 		t.Error("Ping succeeded with the server down")
+	}
+}
+
+// A key Memcached refuses is the caller's mistake, not a server that is down.
+func TestMemcachedBadKeyDoesNotOpenTheBreaker(t *testing.T) {
+	c, _ := newMemcached(t, "")
+	ctx := t.Context()
+
+	for range breakerFailures + 1 {
+		if err := c.Set(ctx, "a key with spaces", []byte("1"), time.Minute); !errors.Is(err, errCaller) {
+			t.Fatalf("Set with a bad key = %v, want errCaller", err)
+		}
+	}
+	if err := c.Set(ctx, "good", []byte("1"), time.Minute); err != nil {
+		t.Errorf("Set after bad keys: %v", err)
 	}
 }

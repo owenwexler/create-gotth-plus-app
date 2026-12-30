@@ -1,0 +1,4 @@
+htmx.min.js 2.0.11 sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg
+htmx-ext-preload.min.js 2.1.2 sha384-PRIcY6hH1Y5784C76/Y8SqLyTanY9rnI3B8F3+hKZFNED55hsEqMJyqWhp95lgfk
+alpine-csp.min.js 3.17.6 sha384-ZhqDvbMi8/X+HL8i7aCYebHXgRRPShaPu/q79YlMyhkNawHdYdgmdAiASCiEVaZ8
+hx-optimistic.min.js 1.0.12 sha384-SJqi53iK1nRHjsBTLO3JMiFcQEoyxpnW+MH3kP6R44JMCgvGToCQ6kEkL/q6UvMo

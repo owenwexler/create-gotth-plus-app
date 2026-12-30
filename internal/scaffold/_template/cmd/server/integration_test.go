@@ -334,3 +334,67 @@ func TestProduction(t *testing.T) {
 		}
 	}
 }
+
+// Files and probes carry no cookie, so a CDN may cache them; a page has one and may not be cached.
+func TestOnlyPagesCarryTheCSRFCookie(t *testing.T) {
+	handler, _ := newTestApp(t, config.Env{GoEnv: "production", Port: "0"})
+
+	for path, page := range map[string]bool{"/": true, "/static/js/app.js": false, "/healthz": false} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+		if got := len(rec.Result().Cookies()) > 0; got != page {
+			t.Errorf("%s: sets a cookie: %v, want %v", path, got, page)
+		}
+		cc := rec.Header().Get("Cache-Control")
+		if page && cc != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", path, cc)
+		}
+		if path == "/static/js/app.js" && !strings.Contains(cc, "max-age=3600") {
+			t.Errorf("%s: Cache-Control %q, want an hour", path, cc)
+		}
+	}
+}
+
+// Build inputs and dotfiles live under static/ too, but are not for visitors.
+func TestPrivateStaticFilesAre404(t *testing.T) {
+	handler, _ := newTestApp(t, devEnv)
+
+	for _, path := range []string{"/static/input.css", "/static/font/.gitkeep", "/static/", "/static/js/"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+// The server answers for its own hostnames only; probes use the address.
+func TestOnlyOwnHostsAreAnswered(t *testing.T) {
+	handler, _ := newTestApp(t, config.Env{GoEnv: "production", Port: "0", AllowedHosts: []string{"example.com"}})
+
+	for _, tt := range []struct {
+		host, path string
+		status     int
+	}{
+		{"example.com", "/", 200},
+		{"EXAMPLE.com:443", "/", 200},
+		{"evil.example", "/", 421},
+		{"example.com.evil.example", "/", 421},
+		{"evil.example", "/static/js/app.js", 421},
+		{"203.0.113.9", "/healthz", 200},
+	} {
+		req := httptest.NewRequest("GET", tt.path, nil)
+		req.Host = tt.host
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tt.status {
+			t.Errorf("%s%s: status %d, want %d", tt.host, tt.path, rec.Code, tt.status)
+		}
+		if rec.Header().Get("X-Content-Type-Options") == "" {
+			t.Errorf("%s%s: no security headers", tt.host, tt.path)
+		}
+	}
+}

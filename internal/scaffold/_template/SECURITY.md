@@ -24,8 +24,8 @@ Report it privately through GitHub: go to the repository's **Security** tab and 
 - steps to reproduce, or a minimal proof of concept,
 - the impact you expect (for example "CSRF bypass on POST routes").
 
-You should get an acknowledgement within a week. Fixes land on `main`; there are no other
-supported branches or releases.
+You should get an acknowledgement within a week. Fixes land on `main` and in the next release; older
+releases get none.
 
 If you find a problem in **your own app** built from this template, report it to that app's
 maintainers. If the root cause is in the template's defaults, a report here is welcome too.
@@ -38,21 +38,26 @@ maintainers. If the root cause is in the template's defaults, a report here is w
 | --- | --- | --- |
 | Strict Content-Security-Policy | `internal/middleware/security.go` | `script-src 'self'`, no `unsafe-inline`, no `unsafe-eval`, `frame-ancestors 'none'`, `form-action 'self'`, `object-src 'none'`. |
 | Other security headers | `internal/middleware/security.go` | `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`. HSTS only when `GoEnv=production`. |
-| CSRF (double-submit cookie) | `internal/csrf/csrf.go`, `internal/view/layout.templ` | 32-byte random token, `HttpOnly` + `SameSite=Lax` cookie (`Secure` in production), echoed by htmx in `X-CSRF-Token` via `hx-headers`, compared in constant time on every non-safe method. |
+| CSRF (double-submit cookie) | `internal/csrf/csrf.go`, `internal/view/layout.templ` | 32-byte random token, `HttpOnly` + `SameSite=Lax` cookie (`Secure` in production), echoed by htmx in `X-CSRF-Token` via `hx-headers`, compared in constant time on every non-safe method. Added per route (`web` in `newMux`), so static files and `/healthz` set no cookie. Pages carry `Cache-Control: no-store`. |
 | Cross-origin protection | `internal/app/app.go` | Go's `http.CrossOriginProtection` rejects cross-site browser requests using `Sec-Fetch-Site` / `Origin`. Defence in depth next to the CSRF token. |
-| Per-IP rate limiting | `internal/middleware/ratelimit.go` | Separate buckets for all requests and for mutations. Strict in production, loose in development. Static assets are exempt. |
+| Per-IP rate limiting | `internal/middleware/ratelimit.go` | Separate buckets for all requests and for mutations. Strict in production, loose in development. Static files have a bucket of their own. The table of clients is capped; past the cap, new clients share a fixed set of buckets. IPv6 clients are counted per /64. |
+| Hostnames | `internal/middleware/hosts.go` | A request for a host that is not in `AllowedHosts` gets 421 (`/healthz` excepted, for probes). Required in production. |
+| Listen address | `cmd/server/main.go` | `ListenHost`, default `127.0.0.1`. |
+| Panic recovery | `internal/middleware/recover.go` | A panic in a handler becomes the error page or toast with status 500. The panic value and stack go to the log only. |
 | Request body cap | `internal/middleware/bodylimit.go` | 1 MiB on every request (`app.MaxBodyBytes`). |
-| Server timeouts | `cmd/server/main.go` | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`, `MaxHeaderBytes` are all set, which blunts slowloris-style attacks. |
+| Server timeouts | `cmd/server/main.go` | `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`, `MaxHeaderBytes` (32 KiB) are all set, which blunts slowloris-style attacks. |
 | Output escaping | Templ | Templ escapes text, attributes and URLs by context. No `templ.Raw` in the template. |
 | htmx hardening | `internal/view/layout.templ` | `allowEval:false`, `selfRequestsOnly:true`, `includeIndicatorStyles:false` (so the CSP needs no inline styles). |
 | Alpine without eval | `static/js/app.js` | The Alpine CSP build is used; components are registered with `Alpine.data` and referenced by name. |
-| Self-hosted scripts | `download-js.sh`, `static/js` | No third-party script hosts at runtime. The download script prints a `sha384` hash for each file. |
+| Self-hosted scripts | `download-js.sh`, `static/js` | No third-party script hosts at runtime. The download script refuses a version in `js-checksums.txt` whose hash differs, and warns about a version that is not listed. |
 | Generic errors | `internal/factory/factory.go` | Clients see a generic toast or error page. Details go to the server log only. |
 | Request IDs in logs | `internal/requestid` | Every log line carries `request_id`. Incoming IDs are kept only if short and alphanumeric, so they can't inject into logs. |
-| Fail-fast config | `internal/config/config.go` | An unknown `GoEnv` refuses to boot instead of silently acting like development. |
+| Query log without values | `internal/database/logger.go` | Failed and slow queries go through `slog` with their placeholders. Parameter values are never logged. |
+| Fail-fast config | `internal/config/config.go` | An unknown `GoEnv` refuses to boot instead of silently acting like development, and so does production without `AllowedHosts`. Every problem is reported at once; a malformed `.env` is reported without repeating the line. |
 | Dev-only routes removed in production | `internal/app/app.go` | `POST /seed` is not registered at all when `GoEnv=production`, and can be gated by `SeedAdminKey` in development. |
-| No directory listings | `internal/app/app.go` (`staticFiles`) | Only files under `static/` are served, never a directory index. |
-| Cache that fails safe | `internal/cache` | Optional (`CacheURL`). Short timeouts; a cache outage falls back to the database instead of failing requests; failed fetches are never cached; errors about `CacheURL` never repeat its password. |
+| Static files | `internal/assets` | Only files under `static/`: no directory index, no dotfiles, no `input.css`, and no way out through a symlink. |
+| Private database file | `internal/database/database.go` | A new SQLite file is created readable by the app's user only (0600), whatever the umask. |
+| Cache that fails safe | `internal/cache` | Optional (`CacheURL`). Short timeouts and a circuit breaker; a cache outage falls back to the database instead of failing requests; failed fetches are never cached; errors about `CacheURL` never repeat its password. |
 | Input validation | `internal/dto`, `internal/factory` | DTOs with `go-playground/validator` tags, length caps, trimmed input. |
 | LIKE escaping | `internal/escaper` | Escapes `%`, `_` and `\` for literal search matches. |
 | Tests | `internal/csrf`, `internal/middleware/protect_test.go`, `cmd/server/*_test.go` | Unit tests for CSRF and the middleware; E2E checks that no third-party requests are made. |
@@ -70,17 +75,21 @@ Go through this before the first deploy and again after any large change.
 - [ ] Config comes from the platform's environment or secret store, not from a `.env` file on the
       server. `.env` stays git-ignored.
 - [ ] `DatabasePath` points outside `static/` and outside any directory the web server serves.
-      The database file and its `-wal`/`-shm` files are readable only by the app's user (`chmod 600`).
+      The database file and its `-wal`/`-shm` files are readable only by the app's user. The app creates
+      them that way; for a file that existed before, run `chmod 600`.
+- [ ] `AllowedHosts` lists the app's hostnames.
 - [ ] If `CacheURL` is set: the cache server is reachable only from the app (private network or
       firewall), requires a password (or ACL user), and is connected to over TLS (`rediss://`)
-      unless it is on the same host. `CacheURL` comes from the secret store.
+      unless it is on the same host. `CacheURL` comes from the secret store. The server has a `maxmemory`
+      that fits the host, and the policy `allkeys-lru`.
 
 **Network and TLS**
 
 - [ ] The app is served **only over HTTPS**. HSTS is sent with `includeSubDomains`; make sure every
       subdomain can serve HTTPS before you ship it, or remove `includeSubDomains`.
-- [ ] The server listens on `:Port` (all interfaces). In production, bind it to localhost or a
-      private network and put a TLS-terminating reverse proxy in front, or firewall the port.
+- [ ] The server listens on `ListenHost`, by default `127.0.0.1`: put a TLS-terminating reverse proxy or
+      a tunnel beside it. Only set `0.0.0.0` where something else keeps the port private, or in a
+      container, whose published port does not arrive on localhost.
 - [ ] If you run behind a proxy or load balancer, read
       [Rate limiting behind a proxy](#rate-limiting-behind-a-proxy). Without changes every user
       shares the proxy's IP and one rate-limit bucket.
@@ -91,7 +100,8 @@ Go through this before the first deploy and again after any large change.
       ignores those files only because it doesn't ship the libraries; delete that line from
       `.gitignore` in your app. Production must never run `download-js.sh` during a build, because it
       fetches the **latest** tag by default.
-- [ ] Record the `sha384` hashes the download script prints, and check them when you upgrade.
+- [ ] When you upgrade a library, compare the `sha384` the script prints with the upstream release, review
+      the file, and add the version and hash to `js-checksums.txt`.
 
 **Code**
 
@@ -124,12 +134,15 @@ Go through this before the first deploy and again after any large change.
 The chain in `buildHandler` runs outermost first:
 
 ```
-request ID -> security headers -> compression -> rate limit -> cross-origin -> body limit -> CSRF -> routes
+request ID -> security headers -> allowed hosts -> compression -> recover -> rate limit -> cross-origin -> body limit
+    -> routes (pages: CSRF first; static files and /healthz: none)
 ```
 
 Cheap rejections run before any handler work, and every response (errors included) gets the
 security headers. When you add middleware:
 
+- **CSRF** is per route: wrap every route that serves a page or changes something in `web(...)`. A route
+  without it has no token to render and no protection.
 - **Authentication** goes inside CSRF (after it in the list), so a forged request is rejected
   before any session lookup.
 - Anything that **sets cookies or headers** must run before the handler writes the body.
@@ -211,7 +224,8 @@ security headers. When you add middleware:
   backups.
 - `AutoMigrate` runs only in the dev-only seed route. In production, run reviewed migrations
   explicitly.
-- `mattn/go-sqlite3` is a C library. Keep it updated and watch `govulncheck` for it.
+- `mattn/go-sqlite3` is a C library. Keep it updated: `govulncheck` does not look at C code, so its
+  clean result says nothing about SQLite itself.
 
 ### Server-side cache
 
@@ -270,6 +284,12 @@ The template has none of this yet. When you add it:
   with the session ID) and rotating it on login.
 - Requests with no `Origin`/`Sec-Fetch-Site` headers (curl, scripts) pass the cross-origin check
   but still need the token. Keep both checks.
+- The token is printed in the page as it is, and pages are compressed. Once a page also repeats something from
+  the request, an attacker could guess the token from response sizes (BREACH). Before adding such a page,
+  mask the token for each response (XOR with a random pad, and send both).
+- `csrf.Middleware` sends `Cache-Control: no-store`, because a shared cache would hand one visitor's token to
+  everybody. Only a preload (`HX-Preloaded: true`) may be kept, by the visitor's own browser, for five seconds
+  (`private`), or preloading would be of no use.
 
 ### Rate limiting behind a proxy
 
@@ -293,6 +313,8 @@ use the proxy or a shared store if you need a global limit.
   the details and show a generic message.
 - Never log passwords, session IDs, CSRF tokens, `X-Admin-Key`, full request bodies, or personal
   data. Be careful logging whole headers or form values.
+- Shorten anything a client chose before logging it (`logsafe.Clip`), so one request cannot write megabytes.
+  The database logger writes SQL without its values.
 - Logs are written to stderr. Ship them somewhere with access control and a retention limit.
 - `SeedAdminKey` is a development convenience, not real auth. It only matters in development,
   because the route doesn't exist in production.
@@ -315,10 +337,13 @@ use the proxy or a shared store if you need a global limit.
   entirely to keep the JavaScript supply chain small. Keep it that way.
 - **Browser libraries:** pin versions when you run `download-js.sh`
   (`HTMX_VERSION=… PRELOAD_VERSION=… ALPINE_VERSION=… HX_OPTIMISTIC_VERSION=… ./download-js.sh`), commit the
-  results, and compare the printed `sha384` against the upstream release before upgrading. Read
-  release notes for security fixes.
+  results. The versions in `js-checksums.txt` are verified; for a new one, compare the printed `sha384`
+  with the upstream release before adding it. Read release notes for security fixes.
 - `playwright-go` is a test-only dependency (behind the `e2e` build tag) and is not compiled into
   the server binary.
+- `E2E_BROWSERS=blood` attaches the tests to a Blood Browser's DevTools port, which gives whoever can
+  reach it full control of that browser. Keep it on loopback (the default of `make e2e-blood`); off
+  loopback it requires a token, which the tests read from `BLOOD_BROWSER_TOKEN` and never print.
 
 ### Containers and hosting
 
@@ -353,4 +378,5 @@ The template's tests are a good base. When you add features, add tests for:
 - The CSRF token is not tied to a session (there are no sessions) and uses a plain cookie name.
 - Rate limits are in-memory, per process, and keyed on the TCP peer address (see above).
 - HSTS is sent but the app does not terminate TLS itself; that is the proxy's or platform's job.
-- `download-js.sh` fetches the latest library versions unless you pin them.
+- `download-js.sh` fetches the latest library versions unless you pin them, and can only warn about a version
+  that is not in `js-checksums.txt`.

@@ -33,19 +33,12 @@ func WithUser(ctx context.Context, user model.User) context.Context {
 	return context.WithValue(ctx, userKey{}, user)
 }
 
-// Middleware loads the session and the signed-in user for every request except static files (which
-// never need them, so they cost no database query). It runs inside the CSRF middleware, so a forged
-// request is rejected before any session lookup (SECURITY.md, "Middleware order").
+// Middleware loads the session and the signed-in user. Put it on the routes that serve pages (web in
+// internal/app), inside the CSRF middleware, so a forged request is rejected before any session lookup
+// (SECURITY.md, "Middleware order"). Static files don't need it, and it would cost them a database query.
 func Middleware(s *scs.SessionManager, users UserGetter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		withUser := s.LoadAndSave(loadUser(s, users, next))
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/static/") {
-				next.ServeHTTP(w, r)
-				return
-			}
-			withUser.ServeHTTP(w, r)
-		})
+		return s.LoadAndSave(loadUser(s, users, next))
 	}
 }
 

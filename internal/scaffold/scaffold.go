@@ -33,6 +33,7 @@ var embedded embed.FS
 
 const (
 	versionFile    = ".gotth-plus-version"
+	changelogFile  = "CHANGELOG.md"
 	goModTemplate  = "go.mod.tmpl"
 	gotthPlusRepo  = "https://github.com/owenwexler/gotth-plus"
 	templateFolder = "_template"
@@ -219,8 +220,8 @@ func load(fsys fs.FS) (Project, error) {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if name == versionFile {
-			return nil
+		if name == versionFile || name == changelogFile {
+			return nil // about gotth-plus, not about the project
 		}
 		b, err := fs.ReadFile(fsys, name)
 		if err != nil {
@@ -293,7 +294,11 @@ func setProjectName(p Project, name, version string) error {
 	}
 
 	readmeTitle := fmt.Sprintf("# %s\n\nGenerated with [create-gotth-plus-app](https://github.com/owenwexler/create-gotth-plus-app) from [GOTTH+](%s) (%s).\n", name, gotthPlusRepo, version)
-	return p.replaceOnce("README.md", "# GOTTH+\n", readmeTitle)
+	if err := p.replaceOnce("README.md", "# GOTTH+\n", readmeTitle); err != nil {
+		return err
+	}
+	return p.replaceSpan("README.md", "The current version is **", "how to upgrade.\n",
+		"What changes in later versions of GOTTH+, and how to bring it over, is in its\n[changelog]("+gotthPlusRepo+"/blob/main/CHANGELOG.md).\n")
 }
 
 // setEnv sets the port in .env.example and writes a ready-to-use .env (git-ignored) next to it.
@@ -366,8 +371,11 @@ func (p Project) Write(dir string) error {
 			return err
 		}
 		mode := os.FileMode(0o644)
-		if path.Ext(name) == ".sh" {
+		switch {
+		case path.Ext(name) == ".sh":
 			mode = 0o755
+		case name == ".env":
+			mode = 0o600 // it holds secrets
 		}
 		if err := os.WriteFile(target, p[name], mode); err != nil {
 			return err

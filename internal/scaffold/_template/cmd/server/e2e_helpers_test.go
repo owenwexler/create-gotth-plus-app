@@ -3,7 +3,8 @@
 package main
 
 // The end-to-end harness: the app on a random port, a browser page pointed at it, and helpers that any
-// app's browser tests need. App-specific locators and actions belong in your own test files.
+// app's browser tests need. App-specific locators and actions belong in your own test files. Which
+// browsers the tests run in is e2e_browsers_test.go.
 
 import (
 	"net/http/httptest"
@@ -19,42 +20,6 @@ import (
 	"github.com/owenwexler/gotth-plus/internal/config"
 )
 
-var (
-	browserOnce sync.Once
-	pw          *playwright.Playwright
-	browser     playwright.Browser
-	browserErr  error
-)
-
-func init() { afterTests = append(afterTests, stopBrowser) }
-
-// sharedBrowser starts Playwright and Chromium once for the whole package. Each test still gets its own
-// browser context (fresh cookies and storage), which is much faster than a browser per test.
-func sharedBrowser(t *testing.T) playwright.Browser {
-	t.Helper()
-
-	browserOnce.Do(func() {
-		if pw, browserErr = playwright.Run(); browserErr != nil {
-			return
-		}
-		browser, browserErr = pw.Chromium.Launch()
-	})
-	if browserErr != nil {
-		t.Fatalf("starting chromium (run `make e2e-install` first): %v", browserErr)
-	}
-	return browser
-}
-
-// stopBrowser shuts the shared browser down after the last test (see afterTests in testutil_test.go).
-func stopBrowser() {
-	if browser != nil {
-		_ = browser.Close()
-	}
-	if pw != nil {
-		_ = pw.Stop()
-	}
-}
-
 // e2eApp is the app running on a random port with an empty database, plus a browser page for it.
 type e2eApp struct {
 	URL  string
@@ -62,7 +27,8 @@ type e2eApp struct {
 	Page playwright.Page
 	// Context is this test's browser context; newTab opens more pages in it (same cookies).
 	Context playwright.BrowserContext
-	// Browser is shared by all tests; inContext uses it for pages with other options (no JS, a viewport, ...).
+	// Browser is shared by all tests of one engine; inContext uses it for pages with other options (no
+	// JS, a viewport, ...).
 	Browser playwright.Browser
 
 	mu            sync.Mutex
@@ -76,9 +42,10 @@ type recordedRequest struct {
 	URL    string
 }
 
-// newE2EApp starts the app and opens a fresh page, but does not navigate yet, so a test can seed data or
-// set up routes first and then call open. Pass env to override the development config.
-func newE2EApp(t *testing.T, env ...config.Env) *e2eApp {
+// newE2EApp starts the app and opens a fresh page in the browser b, which inEachBrowser hands to the
+// test. It does not navigate yet, so a test can seed data or set up routes first and then call open.
+// Pass env to override the development config.
+func newE2EApp(t *testing.T, b engine, env ...config.Env) *e2eApp {
 	t.Helper()
 
 	for _, lib := range []string{"htmx.min.js", "htmx-ext-preload.min.js", "alpine-csp.min.js", "hx-optimistic.min.js"} {
@@ -98,7 +65,8 @@ func newE2EApp(t *testing.T, env ...config.Env) *e2eApp {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	shared := sharedBrowser(t)
+	shared, err := browsers.get(b)
+	expect(t, err)
 	browserContext, err := shared.NewContext()
 	expect(t, err)
 	t.Cleanup(func() { _ = browserContext.Close() })
@@ -129,11 +97,12 @@ func (a *e2eApp) watch(t *testing.T, browserContext playwright.BrowserContext) p
 	return page
 }
 
-// newPage starts the app and opens its home page; its second result returns the console errors so far.
-func newPage(t *testing.T) (playwright.Page, func() []string) {
+// newPage starts the app and opens its home page in the browser b; its second result returns the console
+// errors so far.
+func newPage(t *testing.T, b engine) (playwright.Page, func() []string) {
 	t.Helper()
 
-	a := newE2EApp(t)
+	a := newE2EApp(t, b)
 	a.open(t, "/")
 	return a.Page, a.ConsoleErrors
 }

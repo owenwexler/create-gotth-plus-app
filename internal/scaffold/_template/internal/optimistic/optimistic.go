@@ -1,3 +1,4 @@
+// Package optimistic builds the hx-optimistic configuration of elements that change before the server answers.
 package optimistic
 
 import (
@@ -5,14 +6,15 @@ import (
 	"strconv"
 )
 
-// OptimisticFlip builds the hx-optimistic config for a toggle.  The hx-target carries its state as
+// Flip builds the hx-optimistic config for a toggle.  The hx-target carries its state as
 // data-<key>, so flipping that one attribute on the target is the whole optimistic
 // update.  "revert" isn't read by the extension; the htmx:beforeSwap handler in app.js uses it
 // to roll back when the server answers with an error toast (the extension's own rollback never
 // runs for those, because that handler suppresses htmx:responseError).
-func OptimisticFlip(key string, current bool) string {
+func Flip(key string, current bool) string {
 	attr := "data-" + key
 
+	// a map of strings and numbers always encodes, so the error is always nil
 	config, _ := json.Marshal(map[string]any{
 		"values": map[string]string{attr: strconv.FormatBool(!current)},
 		"revert": map[string]string{attr: strconv.FormatBool(current)},

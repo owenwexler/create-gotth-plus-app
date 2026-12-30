@@ -1,37 +1,48 @@
+// Package repository is the data access: queries behind small types, errors the layers above can test for,
+// and pagination.
 package repository
 
 import (
-	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
+
+	"github.com/owenwexler/gotth-plus/internal/apperr"
 )
 
-var ConstantPageSize = 10
+// DefaultPageSize is the page size Paginate uses when it is given none.
+const DefaultPageSize = 10
 
-// ErrNotFound is returned when a requested record does not exist.
-var ErrNotFound = errors.New("record not found")
+// maxPageSize caps a page, so one request cannot read a whole table.
+const maxPageSize = 100
 
-// ErrConflict is returned when a record with the same unique key already exists.
-var ErrConflict = errors.New("record already exists")
+// The errors below are, or wrap, the ones in apperr, so apperr.Status knows each one's HTTP status.
+var (
+	// ErrNotFound is returned when a requested record does not exist.
+	ErrNotFound = apperr.ErrNotFound
 
-// ErrInvalidInput is returned when the caller supplies a logically inconsistent request.
-var ErrInvalidInput = errors.New("invalid input")
+	// ErrConflict is returned when a record with the same unique key already exists.
+	ErrConflict = fmt.Errorf("record already exists: %w", apperr.ErrConflict)
 
-// ErrHasDependents is returned when deleting a record that is still referenced by other records.
-var ErrHasDependents = errors.New("record has dependents")
+	// ErrInvalidInput is returned when the caller supplies a logically inconsistent request.
+	ErrInvalidInput = apperr.ErrInvalidInput
 
-// Paginate acts as a GORM Scope
-// example usage: db.Scopes(repository.Paginate(2, 10)).Find(&examples)
+	// ErrHasDependents is returned when deleting a record that is still referenced by other records.
+	ErrHasDependents = fmt.Errorf("record has dependents: %w", apperr.ErrConflict)
+)
+
+// Paginate is a GORM scope that selects one page; pages count from 1.
+// Example: db.Scopes(repository.Paginate(2, 10)).Find(&examples)
 func Paginate(page, pageSize int) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if page <= 0 {
 			page = 1
 		}
 		switch {
-		case pageSize > 100:
-			pageSize = 100 // protects against massive database strain
+		case pageSize > maxPageSize:
+			pageSize = maxPageSize
 		case pageSize <= 0:
-			pageSize = 10
+			pageSize = DefaultPageSize
 		}
 
 		offset := (page - 1) * pageSize
