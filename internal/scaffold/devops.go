@@ -24,6 +24,10 @@ func ImageName(name string) string {
 	return "app"
 }
 
+// listenNote explains the Dockerfile's ENV line.
+const listenNote = "# 0.0.0.0, because a published port does not arrive on localhost. AllowedHosts (required) is the\n" +
+	"# deployment's to set.\n"
+
 // dockerfile is a multi-stage build: the CSS and the server are built in the Go image, then copied
 // into a distroless image that runs as the non-root user (SECURITY.md, "Containers and hosting").
 func dockerfile(o options.Options, image string) string {
@@ -45,11 +49,7 @@ func dockerfile(o options.Options, image string) string {
 #
 #   make docker            # docker build -t ` + image + ` .
 `)
-	if sqlite {
-		b.WriteString("#   docker run --rm -p 8080:8080 -v " + image + "-data:/data " + image + "\n")
-	} else {
-		b.WriteString("#   docker run --rm -p 8080:8080 -e DatabaseURL='...' " + image + "\n")
-	}
+	b.WriteString("#   " + dockerRun(o, image) + "\n")
 	fmt.Fprintf(&b, `
 FROM %s AS build
 WORKDIR /src
@@ -91,16 +91,28 @@ COPY --from=build /src/static /app/static
 `, runtime)
 	if sqlite {
 		b.WriteString("COPY --from=build --chown=65532:65532 /out/data /data\n")
-		b.WriteString("ENV GoEnv=production Port=8080 DatabasePath=/data/app.db\nVOLUME /data\n")
+		b.WriteString(listenNote + "ENV GoEnv=production ListenHost=0.0.0.0 Port=8080 DatabasePath=/data/app.db\nVOLUME /data\n")
 	} else {
 		b.WriteString("# DatabaseURL comes from the platform's secret store at runtime, never from the image\n")
-		b.WriteString("ENV GoEnv=production Port=8080\n")
+		b.WriteString(listenNote + "ENV GoEnv=production ListenHost=0.0.0.0 Port=8080\n")
 	}
 	b.WriteString(`EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/app/server"]
 `)
 	return b.String()
+}
+
+// dockerRun is the command that tries the image on the developer's machine.
+func dockerRun(o options.Options, image string) string {
+	run := "docker run --rm -p 8080:8080 -e AllowedHosts=localhost"
+	if o.HasAuth() {
+		run += " -e BaseURL=https://localhost" // the rest of the sign-in settings are in .env.example
+	}
+	if o.Database.IsServer() {
+		return run + " -e DatabaseURL='...' " + image
+	}
+	return run + " -v " + image + "-data:/data " + image
 }
 
 const dockerignore = `# Keep secrets, local data and build output out of the image's build context.
@@ -199,8 +211,8 @@ jobs:
 	if o.E2E {
 		b.WriteString(`      - name: JS libraries (downloaded only if they are not committed)
         run: test -f static/js/htmx.min.js || make js
-      - name: Chromium for the E2E tests
-        run: go run github.com/mxschmitt/playwright-go/cmd/playwright install --with-deps chromium
+      - name: Chromium, Firefox and WebKit for the E2E tests (in CI they always run in all three)
+        run: make e2e-install WITH_DEPS=1
 `)
 	}
 	b.WriteString(`      - name: Test
@@ -239,16 +251,15 @@ func applyDevOps(p Project, o options.Options, name string) error {
 		p["Dockerfile"] = []byte(dockerfile(o, image))
 		p[".dockerignore"] = []byte(dockerignore)
 
-		run := "docker run --rm -p 8080:8080 -v " + image + "-data:/data " + image
 		data := "The SQLite database is on the `/data` volume (`DatabasePath=/data/app.db`); back the volume up."
 		if o.Database.IsServer() {
-			run = "docker run --rm -p 8080:8080 -e DatabaseURL='...' " + image
 			data = "Pass `DatabaseURL` at runtime from the platform's secret store; it is never baked into the image."
 		}
 		section := "\n### Docker\n\n" +
-			"```bash\nmake docker   # docker build -t " + image + " .\n" + run + "\n```\n\n" +
+			"```bash\nmake docker   # docker build -t " + image + " .\n" + dockerRun(o, image) + "\n```\n\n" +
 			"The `Dockerfile` builds the CSS and the server, then copies them into a distroless image that runs as\n" +
-			"a non-root user with `GoEnv=production` on port 8080. " + data + "\n\n" +
+			"a non-root user with `GoEnv=production` on port 8080, listening on every interface. Set `AllowedHosts` to\n" +
+			"the hostnames the app is served on, or it does not start. " + data + "\n\n" +
 			"The image creates no tables (`AutoMigrate` only runs in the development seed route), so run your\n" +
 			"reviewed migrations before the first start. It also needs the JS libraries committed in `static/js`.\n" +
 			"Fly.io, Railway, Render and most container platforms build this `Dockerfile` as it is; point their\n" +

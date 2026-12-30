@@ -207,7 +207,7 @@ func authCodeEdits(o options.Options) []edit {
 			decl.WriteString("\n\t// " + strings.ReplaceAll(f.comment, "\n// ", "\n\t// ") + "\n")
 		}
 		decl.WriteString("\t" + f.name + " string\n")
-		read.WriteString("\t\t" + f.name + ": os.Getenv(\"" + f.name + "\"),\n")
+		read.WriteString("\t\t" + f.name + ": get(\"" + f.name + "\"),\n")
 	}
 
 	checks := "\tif env.BaseURL == \"\" && !env.IsProduction() {\n" +
@@ -215,7 +215,7 @@ func authCodeEdits(o options.Options) []edit {
 		"\t}\n" +
 		"\tbase, err := url.Parse(env.BaseURL)\n" +
 		"\tif err != nil || base.Host == \"\" || base.Path != \"\" && base.Path != \"/\" || (base.Scheme != \"https\" && (env.IsProduction() || base.Scheme != \"http\")) {\n" +
-		"\t\tpanic(\"BaseURL must be the app's address without a path, https in production (e.g. https://example.com)\")\n" +
+		"\t\tfail(\"BaseURL must be the app's address without a path, https in production (e.g. https://example.com)\")\n" +
 		"\t}\n" +
 		"\tenv.BaseURL = strings.TrimSuffix(env.BaseURL, \"/\")\n"
 	required := func(what string, names ...string) string {
@@ -224,7 +224,7 @@ func authCodeEdits(o options.Options) []edit {
 			conds = append(conds, "env."+n+" == \"\"")
 		}
 		return "\tif env.IsProduction() && (" + strings.Join(conds, " || ") + ") {\n" +
-			"\t\tpanic(\"" + strings.Join(names, ", ") + " must be set in production: " + what + "\")\n\t}\n"
+			"\t\tfail(\"" + strings.Join(names, ", ") + " must be set in production: " + what + "\")\n\t}\n"
 	}
 	if o.HasMethod(options.Password) {
 		checks += required("sign-up and password reset send emails", "SMTPHost", "MailFrom") +
@@ -251,9 +251,8 @@ func authCodeEdits(o options.Options) []edit {
 		{"internal/config/config.go",
 			"\t// SeedAdminKey optionally protects POST /seed in development. Never used in production.\n\tSeedAdminKey string\n}",
 			"\t// SeedAdminKey optionally protects POST /seed in development. Never used in production.\n\tSeedAdminKey string\n" + decl.String() + "}"},
-		{"internal/config/config.go", "\t\tSeedAdminKey: os.Getenv(\"SeedAdminKey\"),\n", "\t\tSeedAdminKey: os.Getenv(\"SeedAdminKey\"),\n" + read.String()},
-		{"internal/config/config.go", "\treturn env\n}", checks + "\n\treturn env\n}"},
-		{"internal/config/config.go", "\t\"os\"\n", "\t\"net/url\"\n\t\"os\"\n\t\"strings\"\n"},
+		{"internal/config/config.go", "\t\tSeedAdminKey: get(\"SeedAdminKey\"),\n", "\t\tSeedAdminKey: get(\"SeedAdminKey\"),\n" + read.String()},
+		{"internal/config/config.go", "\tif len(problems) > 0 {\n", checks + "\n\tif len(problems) > 0 {\n"},
 
 		// CSRF: a new token at every sign-in and sign-out
 		{"internal/csrf/csrf.go", "func newToken() (string, error) {",
@@ -268,6 +267,12 @@ func authCodeEdits(o options.Options) []edit {
 		// every model, not only the example, in the seed route and the tests
 		{"internal/seed/seed.go", "h.db.AutoMigrate(&model.Example{})", "h.db.AutoMigrate(model.All()...)"},
 		{"cmd/server/testutil_test.go", "db.AutoMigrate(&model.Example{})", "db.AutoMigrate(model.All()...)"},
+		{"internal/config/config_test.go", "\tfor k, v := range set {\n", "\tmaps.Copy(vars, signInSettings)\n\tfor k, v := range set {\n"},
+		{"internal/config/config_test.go", "import (\n", "import (\n\t\"maps\"\n"},
+
+		// the sign-in tests swap in a mailer or a fake provider
+		{"cmd/server/testutil_test.go", "func newHandler(t testing.TB, env config.Env, db *gorm.DB) http.Handler {", "func newHandler(t testing.TB, env config.Env, db *gorm.DB, opts ...app.Option) http.Handler {"},
+		{"cmd/server/testutil_test.go", "Background: tasks})", "Background: tasks}, opts...)"},
 
 		// .env.example (setEnv adds a random SeedUserPassword to .env)
 		{".env.example", "\nSeedAdminKey=\n", "\nSeedAdminKey=\n" + env},
@@ -384,7 +389,7 @@ func authDocEdits(o options.Options) []edit {
 		authNote += "Providers: `internal/auth/oauth.go` (state, nonce and PKCE in a short-lived `__Host-oauth` cookie) and `providers.go`; `service.IdentityService` matches users by `(provider, subject)` in `identities`, and links or creates by email only when the provider has verified it (and, to link, the user's email is confirmed too). " +
 			"Only the chosen providers' code is in the project (the rest was left out when it was generated); there is no plugin mechanism. "
 		if o.HasMethod(options.Apple) {
-			authNote += "Apple's callback is a cross-site POST, so `POST /auth/apple/callback` alone skips the CSRF and cross-origin checks (`buildHandler`); its state and nonce protect it. "
+			authNote += "Apple's callback is a cross-site POST, so `POST /auth/apple/callback` alone skips the CSRF and cross-origin checks (`appleCallbackRoute`); its state and nonce protect it. "
 		}
 	}
 	if supabase {
@@ -395,8 +400,9 @@ func authDocEdits(o options.Options) []edit {
 	agents := []edit{
 		{"AGENTS.md", "`SeedAdminKey`); see `.env.example`.", "`SeedAdminKey`, " + strings.Join(names, ", ") + "); see `.env.example`."},
 		{"AGENTS.md",
-			"- Middleware order (outermost first): request ID, security headers, compression, rate limit, cross-origin protection, body limit, CSRF.",
-			"- Middleware order (outermost first): request ID, security headers, compression, rate limit, cross-origin protection, body limit, CSRF, then the session and the signed-in user (`auth.Middleware`, skipped for `/static/`).\n" + authNote},
+			"cross-origin protection, body limit, then CSRF per route.",
+			"cross-origin protection, body limit, then per route (`web(...)`) CSRF, the session and the signed-in user (`auth.Middleware`).\n" + authNote},
+		{"AGENTS.md", "in `web(...)` (CSRF); static files", "in `web(...)` (CSRF, session and signed-in user); static files"},
 	}
 
 	// SECURITY.md

@@ -16,7 +16,7 @@ func TestDockerfile(t *testing.T) {
 		want, notWant []string
 	}{
 		{"pure-Go SQLite", func(o *options.Options) {},
-			[]string{"FROM " + goImage + " AS build", "CGO_ENABLED=0", "FROM gcr.io/distroless/static-debian13:nonroot", "VOLUME /data", "DatabasePath=/data/app.db", "USER 65532:65532", tailwindSHA256X64, tailwindSHA256Arm64},
+			[]string{"FROM " + goImage + " AS build", "CGO_ENABLED=0", "FROM gcr.io/distroless/static-debian13:nonroot", "VOLUME /data", "ListenHost=0.0.0.0", "-e AllowedHosts=localhost", "DatabasePath=/data/app.db", "USER 65532:65532", tailwindSHA256X64, tailwindSHA256Arm64},
 			nil},
 		{"CGO SQLite", func(o *options.Options) { o.SQLiteDriver = options.CGO },
 			[]string{"CGO_ENABLED=1", "FROM gcr.io/distroless/base-debian13:nonroot", "VOLUME /data"},
@@ -69,7 +69,7 @@ func TestWorkflow(t *testing.T) {
 	}
 
 	w := ci(func(o *options.Options) {})
-	for _, want := range []string{"permissions:\n  contents: read\n", "persist-credentials: false", "go-version-file: go.mod", "go mod verify", "git diff --exit-code", "make vet", "make test", "make vuln", "playwright install --with-deps chromium", "\n  docker:\n", tailwindSHA256X64} {
+	for _, want := range []string{"permissions:\n  contents: read\n", "persist-credentials: false", "go-version-file: go.mod", "go mod verify", "git diff --exit-code", "make vet", "make test", "make vuln", "run: make e2e-install WITH_DEPS=1\n", "\n  docker:\n", tailwindSHA256X64} {
 		if !strings.Contains(w, want) {
 			t.Errorf("workflow is missing %q", want)
 		}
@@ -89,7 +89,7 @@ func TestWorkflow(t *testing.T) {
 	if w := ci(func(o *options.Options) { o.Database = options.MySQL }); !strings.Contains(w, "image: "+mysqlImage) || !strings.Contains(w, "TestDatabaseURL: root:root@tcp(127.0.0.1:3306)/") {
 		t.Error("MySQL workflow has no MySQL service")
 	}
-	if w := ci(func(o *options.Options) { o.E2E, o.Axe = false, false }); strings.Contains(w, "playwright") {
+	if w := ci(func(o *options.Options) { o.E2E, o.Axe = false, false }); strings.Contains(w, "e2e-install") {
 		t.Error("workflow installs a browser without the E2E tests")
 	}
 	if w := ci(func(o *options.Options) { o.Docker = false }); strings.Contains(w, "docker build") {

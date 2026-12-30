@@ -10,6 +10,7 @@ import (
 	"net/http"
 )
 
+// HeaderName is the header a request ID arrives in and is returned in.
 const HeaderName = "X-Request-ID"
 
 const maxIncomingLen = 64
@@ -61,8 +62,10 @@ func newID() string {
 // LogHandler wraps a slog.Handler so records logged with a request's context carry request_id.
 type LogHandler struct{ slog.Handler }
 
+// NewLogHandler wraps next so that every record logged with a request's context carries its request_id.
 func NewLogHandler(next slog.Handler) *LogHandler { return &LogHandler{next} }
 
+// Handle implements slog.Handler.
 func (h *LogHandler) Handle(ctx context.Context, r slog.Record) error {
 	if id := FromContext(ctx); id != "" {
 		r.AddAttrs(slog.String("request_id", id))
@@ -70,10 +73,12 @@ func (h *LogHandler) Handle(ctx context.Context, r slog.Record) error {
 	return h.Handler.Handle(ctx, r)
 }
 
+// WithAttrs implements slog.Handler.
 func (h *LogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &LogHandler{h.Handler.WithAttrs(attrs)}
 }
 
+// WithGroup implements slog.Handler.
 func (h *LogHandler) WithGroup(name string) slog.Handler {
 	return &LogHandler{h.Handler.WithGroup(name)}
 }

@@ -63,46 +63,33 @@ func removeCache(p Project, mod string) error {
 
 	importLine := "\t\"" + mod + "/internal/cache\"\n"
 
-	// tests build the app with cache.Disabled()
-	for _, name := range p.Paths() {
-		if !strings.HasPrefix(name, "cmd/server/") || !strings.HasSuffix(name, "_test.go") || !strings.Contains(string(p[name]), importLine) {
-			continue
-		}
-		s := string(p[name])
-		if !strings.Contains(s, ", cache.Disabled()") {
-			return fmt.Errorf("%s: imports internal/cache but doesn't pass cache.Disabled()", name)
-		}
-		s = strings.ReplaceAll(s, ", cache.Disabled()", "")
-		p[name] = []byte(strings.Replace(s, importLine, "", 1))
-	}
-
 	if err := p.replaceSpan("cmd/server/main.go",
 		"\n\t// The server-side cache (cache.Disabled() when CacheURL is empty).", "\tcancelPing()\n", ""); err != nil {
 		return err
 	}
-	if err := p.replaceCount("internal/app/app.go", "db *gorm.DB, c cache.Cache", "db *gorm.DB", 2); err != nil {
+	if err := p.replaceSpan("cmd/server/main_test.go", "\nfunc TestRunRefusesABadCacheURL(", "\n}\n", ""); err != nil {
 		return err
 	}
-	// NewHandler's doc comment; with built-in auth it sits in a cgpa:if oauth block, so it may be gone
-	p["internal/app/app.go"] = []byte(strings.Replace(string(p["internal/app/app.go"]),
-		"// c is the server-side cache: cache.Disabled() when CacheURL is empty.\n", "", 1))
 
 	if err := p.edits([]edit{
 		{"cmd/server/main.go", importLine, ""},
-		{"cmd/server/main.go", "app.NewHandler(env, db, appCache)", "app.NewHandler(env, db)"},
-		{"cmd/server/main.go",
-			"\t// only close the database and the cache once no handler can still be using them\n\tcloseDB(db)\n" +
-				"\tif err := appCache.Close(); err != nil {\n\t\tslog.Error(\"closing cache\", \"err\", err)\n\t}\n",
-			"\t// only close the database once no handler can still be using it\n\tcloseDB(db)\n"},
+		{"cmd/server/main.go", "Cache: appCache, ", ""},
+		{"cmd/server/testutil_test.go", importLine, ""},
+		{"cmd/server/testutil_test.go", "Cache: cache.Disabled(), ", ""},
+		{"cmd/server/testutil_test.go", "with no cache and a background group", "with a background group"},
 
 		{"internal/app/app.go", importLine, ""},
-		{"internal/app/app.go", "newMux(env, db, c", "newMux(env, db"},
-		{"internal/app/app.go", " Pass c to the\n// repositories or services that read through the cache with cache.CheckCache.", ""},
+		{"internal/app/app.go", "\t// Cache is the server-side cache: cache.Disabled() when CacheURL is empty.\n\tCache cache.Cache\n", ""},
+		{"internal/app/app.go", "after the server and before the cache and\n\t// the database.", "after the server and before the\n\t// database."},
+		{"internal/app/app.go",
+			"Pass d.Cache to the\n// repositories or services that read through the cache with cache.CheckCache, and d.Background to the\n" +
+				"// handlers that start work the response does not wait for.",
+			"Pass d.Background\n// to the handlers that start work the response does not wait for."},
 
 		{"internal/config/config.go",
 			"\t// CacheURL is the server-side cache: a Redis or Redis-compatible server. Empty: no cache.\n\tCacheURL string\n" +
 				"\t// CacheKeyPrefix optionally goes in front of every cache key (\"<prefix>:<key>\").\n\tCacheKeyPrefix string\n", ""},
-		{"internal/config/config.go", "\n\t\tCacheURL:       os.Getenv(\"CacheURL\"),\n\t\tCacheKeyPrefix: os.Getenv(\"CacheKeyPrefix\"),\n", ""},
+		{"internal/config/config.go", "\n\t\tCacheURL:       get(\"CacheURL\"),\n\t\tCacheKeyPrefix: get(\"CacheKeyPrefix\"),\n", ""},
 	}); err != nil {
 		return err
 	}
@@ -112,7 +99,7 @@ func removeCache(p Project, mod string) error {
 		{"README.md", "### Server-side cache\n", "### Seed data\n", "### Seed data\n"},
 		{"AGENTS.md", "- Cache: optional, off while `CacheURL` is empty.", "what every client must pass.\n", ""},
 		{"SECURITY.md", "| Cache that fails safe |", "|\n", ""},
-		{"SECURITY.md", "- [ ] If `CacheURL` is set:", "from the secret store.\n", ""},
+		{"SECURITY.md", "- [ ] If `CacheURL` is set:", "`allkeys-lru`.\n", ""},
 		{"SECURITY.md", "### Server-side cache\n", "### Authentication and sessions", "### Authentication and sessions"},
 	}
 	for _, s := range spans {
@@ -122,7 +109,7 @@ func removeCache(p Project, mod string) error {
 	}
 
 	return p.edits([]edit{
-		{"README.md", "- An optional server-side cache (Redis or Redis-compatible) and `cache.CheckCache`, which reads through it to the database\n", ""},
+		{"README.md", "- An optional server-side cache (Redis or Redis-compatible) and `cache.CheckCache`, which reads through it to the database, behind a circuit breaker\n", ""},
 		{"README.md", "entry point: config, database, cache, server start", "entry point: config, database, server start"},
 		{"README.md", "  cache/            optional server-side cache (Redis) and CheckCache\n", ""},
 		{"README.md", "- If you use the cache, point `CacheURL` at a server only the app can reach, with a password and TLS (`rediss://`). See `SECURITY.md`.\n", ""},
@@ -173,10 +160,11 @@ func memcachedCache(p Project) error {
 		{"SECURITY.md",
 			"- [ ] If `CacheURL` is set: the cache server is reachable only from the app (private network or\n" +
 				"      firewall), requires a password (or ACL user), and is connected to over TLS (`rediss://`)\n" +
-				"      unless it is on the same host. `CacheURL` comes from the secret store.\n",
+				"      unless it is on the same host. `CacheURL` comes from the secret store. The server has a `maxmemory`\n" +
+				"      that fits the host, and the policy `allkeys-lru`.\n",
 			"- [ ] If `CacheURL` is set: the Memcached servers are reachable only from the app (localhost, a\n" +
 				"      private network, or a firewall). The client sends no password and no TLS, so the network\n" +
-				"      is the only protection. UDP is off on the servers (`-U 0`).\n"},
+				"      is the only protection. UDP is off on the servers (`-U 0`), and their memory (`-m`) fits the host.\n"},
 		{"SECURITY.md",
 			"- **Keep the cache server private.** Never expose Redis (or Memcached) to the internet: an open\n" +
 				"  cache server can be read, filled with poisoned entries, or flushed by anyone. Bind it to a private\n" +

@@ -8,7 +8,6 @@ import (
 	"github.com/go-playground/validator/v10"
 
 	"github.com/owenwexler/gotth-plus/internal/dto"
-	"github.com/owenwexler/gotth-plus/internal/service"
 	"github.com/owenwexler/gotth-plus/internal/view"
 )
 
@@ -36,8 +35,14 @@ func helloValidationMessage(err error) string {
 	return "Please check your name and try again"
 }
 
+// greeter is what Hello needs from a service. It is declared here, where it is used, so a test can pass a
+// fake and service.GreetingService does not have to know about it.
+type greeter interface {
+	Greet(name string) string
+}
+
 // Hello answers the hello form with the greeting fragment that replaces #greeting.
-func Hello(svc service.GreetingService, validate *validator.Validate) http.HandlerFunc {
+func Hello(svc greeter, validate *validator.Validate) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		errorToast := view.ErrorToast("Error saying hello")
 

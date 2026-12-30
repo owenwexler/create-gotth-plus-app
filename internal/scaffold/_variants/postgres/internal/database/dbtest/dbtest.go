@@ -24,6 +24,19 @@ import (
 func Open(t testing.TB) *gorm.DB {
 	t.Helper()
 
+	db, err := database.ConnectDb(URL(t))
+	if err != nil {
+		t.Fatalf("connect to test database: %v", err)
+	}
+	t.Cleanup(func() { closeDB(db) }) // runs before URL's, which drops the database
+
+	return db
+}
+
+// URL creates an empty database and returns its DatabaseURL. The database is dropped when the test ends.
+func URL(t testing.TB) string {
+	t.Helper()
+
 	serverURL := serverURL(t)
 	u, err := url.Parse(serverURL)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -42,20 +55,15 @@ func Open(t testing.TB) *gorm.DB {
 		t.Fatalf("create test database (the user needs CREATEDB): %v", err)
 	}
 
-	u.Path = "/" + name
-	db, err := database.ConnectDb(u.String())
-	if err != nil {
-		t.Fatalf("connect to test database: %v", err)
-	}
-
 	t.Cleanup(func() {
-		closeDB(db)
 		if err := admin.Exec(`DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`).Error; err != nil {
 			t.Errorf("drop test database %s: %v", name, err)
 		}
 		closeDB(admin)
 	})
-	return db
+
+	u.Path = "/" + name
+	return u.String()
 }
 
 // serverURL is TestDatabaseURL, else DatabaseURL, from the environment or else from the project's .env.

@@ -15,9 +15,12 @@ import (
 // of it when keyPrefix is set. An empty cacheURL turns the cache off: Connect returns Disabled().
 //
 // The URL looks like redis://[[user]:password@]host:6379[/db] (rediss:// for TLS). Connect doesn't
-// contact the server: call Ping to check it. A cache that is down slows requests by at most the
-// timeouts below, since CheckCache falls back to the database; override them in the URL with
-// dial_timeout, read_timeout and write_timeout (e.g. ?read_timeout=200ms).
+// contact the server: call Ping to check it.
+//
+// The timeouts below are for one attempt of one command, and a command is tried twice, so a page that
+// makes many cache calls could wait many times over. That is why a server that keeps failing is skipped
+// for a few seconds at a time (breaker): CheckCache then goes to the database at once. Override the
+// timeouts in the URL with dial_timeout, read_timeout and write_timeout (e.g. ?read_timeout=200ms).
 func Connect(cacheURL, keyPrefix string) (Cache, error) {
 	if cacheURL == "" {
 		return Disabled(), nil
@@ -37,6 +40,13 @@ func Connect(cacheURL, keyPrefix string) (Cache, error) {
 	if opts.DialerRetries == 0 {
 		opts.DialerRetries = 1
 	}
+	if opts.DialerRetryTimeout == 0 {
+		opts.DialerRetryTimeout = 10 * time.Millisecond // go-redis pauses 100 ms by default
+	}
+	if opts.MaxRetries == 0 {
+		// one retry covers a pooled connection the server closed (a restart); go-redis would make three
+		opts.MaxRetries = 1
+	}
 	if opts.ReadTimeout == 0 {
 		opts.ReadTimeout = 500 * time.Millisecond
 	}
@@ -46,7 +56,7 @@ func Connect(cacheURL, keyPrefix string) (Cache, error) {
 	// stop waiting when the request's context is cancelled or times out
 	opts.ContextTimeoutEnabled = true
 
-	return WithPrefix(&redisCache{client: redis.NewClient(opts)}, keyPrefix), nil
+	return WithPrefix(newBreaker(&redisCache{client: redis.NewClient(opts)}), keyPrefix), nil
 }
 
 type redisCache struct {

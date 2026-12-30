@@ -60,7 +60,7 @@ func TestBuildRenamesModule(t *testing.T) {
 func TestBuildFiles(t *testing.T) {
 	p := mustBuild(t, testOptions(), "/work/demo-app")
 
-	for _, name := range []string{versionFile, goModTemplate} {
+	for _, name := range []string{versionFile, changelogFile, goModTemplate} {
 		if _, ok := p[name]; ok {
 			t.Errorf("%s should not be in the project", name)
 		}
@@ -261,6 +261,9 @@ func testGeneratedCacheProject(t *testing.T, c options.Cache, db options.Databas
 	if err != nil || info.Mode().Perm() != 0o755 {
 		t.Errorf("download-js.sh is not executable: %v %v", info, err)
 	}
+	if info, err := os.Stat(filepath.Join(dir, ".env")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf(".env holds secrets and is readable by others: %v %v", info, err)
+	}
 
 	env := os.Environ()
 	if driver == options.PureGo || db.IsServer() {
@@ -337,7 +340,7 @@ func TestBuildDatabases(t *testing.T) {
 			}
 			if c.db.IsServer() {
 				for _, name := range p.Paths() {
-					if strings.HasSuffix(name, ".go") && strings.Contains(string(p[name]), "DatabasePath") {
+					if strings.HasSuffix(name, ".go") && (strings.Contains(string(p[name]), "DatabasePath") || strings.Contains(string(p[name]), "createPrivate")) {
 						t.Errorf("%s still uses DatabasePath", name)
 					}
 				}
@@ -378,7 +381,7 @@ func TestBuildWithoutE2E(t *testing.T) {
 func TestLiveReload(t *testing.T) {
 	o := testOptions() // port 4000
 	p := mustBuild(t, o, "/work/demo-app")
-	// the air.toml fix applies either way, since make air exists in both
+	// air.toml is there either way, since make air exists in both
 	mustContain(t, p, "air.toml", `cmd = "templ generate && go build -o ./tmp/main ./cmd/server"`)
 	mustContain(t, p, "air.toml", "app_port = 4000\n")
 	mustContain(t, p, "Makefile", "\t$(MAKE) -j2 dev-css dev-templ\n")

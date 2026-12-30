@@ -1,4 +1,4 @@
-# Work summary: 2026-11-03 to 2026-11-19
+# Work summary: 2026-11-03 to 2026-12-30
 
 Where `create-gotth-plus-app` stands, for picking the work up again. The plan and the decisions
 behind it are in `SPEC.md`; how to use and develop the CLI is in `README.md`.
@@ -86,6 +86,22 @@ browser tests. Locally, `make test` also covers generated Postgres projects when
   against miniredis and against a fake Memcached server in `memcached_test.go`; generated projects
   with each cache are built, vetted and tested.
 
+### 2026-12-30
+
+- **GOTTH+ 1.1.** The template is gotth-plus's 1.1 (`CHANGELOG.md` says what that means for a generated
+  project). The version file now starts with the release, read from gotth-plus's changelog.
+- The generator follows its new shape: `app.Deps`, errors from `config.parse` instead of panics, CSRF per
+  route. In a project with sign-in, `web(...)` in `newMux` is CSRF, then the session and the user, and Apple's
+  callback is a route of its own with only the latter.
+- `dbtest.URL` creates a throwaway database for tests that open their own connection (`main_test.go`).
+- The Memcached client has the Redis client's circuit breaker, and the per-account limiter
+  (`auth.KeyLimiter`) caps its table.
+- `make update-deps` builds the sets in parallel (half a minute instead of many) and drops the CGO driver's
+  library from the sets that don't use it.
+- Checked locally: every generated project's build, vet and tests (Postgres included), and `make test` of a
+  project with every built-in sign-in method in Chromium and Firefox. WebKit, MySQL and `docker build`
+  run in CI only.
+
 ## How the generator works
 
 - `internal/scaffold/_template` is gotth-plus's committed files (`make sync-template`), embedded in
@@ -96,8 +112,7 @@ browser tests. Locally, `make test` also covers generated Postgres projects when
   gotth-plus's import paths.
 - **Text edits** use `replaceOnce` (or `replaceSpan`): the text must occur exactly once, so a change
   in gotth-plus fails the build and the tests instead of being skipped silently.
-- **Whole-file replacements** (`database.go`, `air.toml`, `app.go`, `pages.templ`,
-  `pages_templ.go`) record the sha256 of the template file they replace (`replacedFiles`); a
+- **Whole-file replacements** (`database.go`, `app.go`, `pages.templ`, `pages_templ.go`) record the sha256 of the template file they replace (`replacedFiles`); a
   changed template file stops generation until the replacement is reviewed.
 - **Variants** (`internal/scaffold/_variants`) add or replace files: `postgres`, `mysql`, `auth`
   (core), `auth-password`, `auth-identity`, `auth-oauth`, `auth-supabase`.
@@ -108,7 +123,7 @@ browser tests. Locally, `make test` also covers generated Postgres projects when
 - **Pre-generated templ**: `_templ.go` files in the variants are generated with the template's
   templ version (`make gen-templ`), so the CLI never needs templ; a test checks they're current.
 - **Dependencies**: `_deps/<key>/` holds `go.mod.tmpl` and `go.sum` for every combination that
-  changes dependencies (database × auth profile × E2E, 34 sets), made by `make update-deps`,
+  changes dependencies (database × auth profile × cache × E2E, 102 sets), made by `make update-deps`,
   which also refreshes `pins.go` (Tailwind version and checksums, GitHub Actions commit SHAs, the
   Go image). New projects are tidy without network access.
 
@@ -157,8 +172,8 @@ These go beyond, or differ from, what `SPEC.md` says:
 
 ## Problems found in gotth-plus (worth fixing upstream)
 
-1. `air.toml` never runs `templ generate`, so `.templ` edits rebuild from stale code.
-2. `make air` runs plain `air`, which only reads `.air.toml`, so `air.toml` is ignored entirely.
+1. ~~`air.toml` never runs `templ generate`, so `.templ` edits rebuild from stale code.~~ Fixed in 1.1.
+2. ~~`make air` runs plain `air`, which only reads `.air.toml`, so `air.toml` is ignored entirely.~~ Fixed in 1.1.
 3. ~~`internal/csrf/csrf_test.go`, "wrong header" case: `"x" + token[1:]` equals the token when it
    already starts with `x`, so the test fails about 1 run in 64.~~ Fixed in gotth-plus `ae4a02e`.
 4. SECURITY.md says production `POST /seed` returns 404; without a CSRF token it returns 403
@@ -167,7 +182,7 @@ These go beyond, or differ from, what `SPEC.md` says:
    (`go tool templ`) would keep them in step. gotth-plus's `*_templ.go` files were regenerated with
    v0.3.1070 in `552e97a`; until then every generated project's CI templ check would have failed.
 
-The CLI works around 1 and 2 in every generated project; 4 is left as it is.
+4 is left as it is.
 
 ## Open ideas (not started)
 

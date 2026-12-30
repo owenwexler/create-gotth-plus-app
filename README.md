@@ -45,7 +45,7 @@ wrong version is a warning with install steps, not an error: the project is stil
 | `--js` | `true` | Download htmx and its preload extension, Alpine (CSP) and hx-optimistic, record versions and SHA-384 hashes in the README, and commit them |
 | `--axe` | `true` | Download axe-core (sha512-verified, from the npm registry) for the accessibility test; off without `--e2e` |
 | `--git` | `true` | `git init` and a first commit (skipped inside an existing repository or a non-empty directory) |
-| `--setup` | `true` | Run `make setup` (Go modules, JS libraries, Chromium for the E2E tests, a first build) |
+| `--setup` | `true` | Run `make setup` (Go modules, JS libraries, Chromium and Firefox for the E2E tests, a first build) |
 | `--yes`, `-y` | | Ask nothing: flags, then defaults (for CI and AI agents) |
 | `--force` | | Write into a directory that is not empty |
 | `--accessible` | `$ACCESSIBLE` | Plain prompts for screen readers |
@@ -56,8 +56,18 @@ Google, GitHub, Apple, OIDC and Supabase sign-in come with a fake provider in th
 flow (discovery, state, nonce, PKCE, account linking, Apple's cross-site POST, provider logout) is
 tested without a network.
 
-Every project gets a fixed `air.toml` (gotth-plus's runs no `templ generate`, and `make air` didn't
-pass `-c air.toml`, so air ignored it) with air's browser-reloading proxy on port 7331.
+The CLI embeds GOTTH+ 1.1. [`CHANGELOG.md`](CHANGELOG.md) lists what changed in the projects it creates;
+`--version` prints the GOTTH+ release and commit.
+
+### Browser tests
+
+The end-to-end tests run in Chromium and Firefox. `E2E_BROWSERS` picks others (`webkit`, `all`, or `blood` for
+a running Blood Browser), and in CI all three engines always run. The generated README explains the settings.
+
+### Production settings
+
+A project refuses to start in production without `AllowedHosts`, the hostnames it is served on. It listens on
+`127.0.0.1` unless `ListenHost` says otherwise; the generated Dockerfile sets `0.0.0.0`.
 
 ### Databases
 
@@ -82,7 +92,7 @@ pass `-c air.toml`, so air ignored it) with air's browser-reloading proxy on por
 Either way the project gets `cache.CheckCache[T](ctx, c, key, ttl, fetch)`: it returns the cached
 value for `key`, or calls `fetch` (usually a database query), caches the result as JSON for `ttl`, and
 returns it. Fetch errors are never cached, and the cache failing never fails a request: it falls back
-to `fetch`. The cache stays off until `CacheURL` is set, so the project runs without a cache server, and
+to `fetch`, and a circuit breaker skips a server that keeps failing. The cache stays off until `CacheURL` is set, so the project runs without a cache server, and
 its cache tests run against an in-memory Redis or a fake Memcached server, so they don't need one either.
 
 ## How it works
@@ -127,5 +137,5 @@ CGPA_TEST_MYSQL_URL='root:pass@tcp(localhost:3306)/?parseTime=true' make test
 generated server-database projects' tests run too), gofmt, vet, `go mod verify`, govulncheck,
 actionlint with shellcheck on this workflow and on generated ones, a real `docker build` and run of
 generated images (read-only filesystem, non-root, `/healthz`), and a generated project's own
-`make test` with its browser tests. Its pinned actions, images and Tailwind build must match
+`make test` with its browser tests in Chromium, Firefox and WebKit. Its pinned actions, images and Tailwind build must match
 `internal/scaffold/pins.go`; a test fails when they drift, so update both after `make update-deps`.

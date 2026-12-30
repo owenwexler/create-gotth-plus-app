@@ -27,7 +27,7 @@ templ generate                                   # .templ -> *_templ.go (run aft
 tailwindcss -i static/input.css -o static/output.css --minify   # build CSS (add --watch in dev)
 go build ./... && go vet ./... && go test ./... -race
 go test -race -count=1 -tags e2e ./...          # everything, browser tests included (see Project-specific notes)
-air                                              # live reload (rebuilds on .go/.templ changes)
+air -c air.toml                                  # live reload (rebuilds on .go/.templ changes)
 gofmt -l . ; templ fmt .                         # formatting
 govulncheck ./...                                # known vulnerabilities in deps/stdlib
 ```
@@ -57,7 +57,9 @@ static/               input.css, built CSS, fonts, icons
 - Define repository/service **interfaces** at the consumer so handlers are testable with fakes.
 - Pass `r.Context()` all the way to the database. Never use `context.Background()` inside a request.
 - Return sentinel errors (`ErrNotFound`, `ErrConflict`, …) from repositories and map them to HTTP
-  status codes in one place. Use `errors.Is`.
+  status codes in one place (`apperr.Status`). Use `errors.Is`. An outage is never "not found".
+- Constructors return structs (`*GreetingService`); the consumer declares the small interface it needs.
+- Never start a bare `go` from a request: use `internal/background`, or shutdown cuts the work off and a panic stops the server.
 - Wrap errors with context: `fmt.Errorf("create task: %w", err)`. Don't `panic` in request paths.
 
 ## 4. Templ
@@ -131,7 +133,7 @@ static/               input.css, built CSS, fonts, icons
       ReadTimeout:       10 * time.Second,
       WriteTimeout:      30 * time.Second,
       IdleTimeout:       60 * time.Second,
-      MaxHeaderBytes:    1 << 20,
+      MaxHeaderBytes:    32 << 10,
   }
   ```
 - Graceful shutdown: `signal.NotifyContext` + `srv.Shutdown(ctx)`.
@@ -160,7 +162,8 @@ static/               input.css, built CSS, fonts, icons
 - Use `hx-boost` for progressive enhancement of links/forms where full navigations would otherwise occur.
 - Prefetch with htmx's `preload` extension (loaded on `<body>` in this stack): `preload` or `preload="mouseover"` on links
   and `hx-get` elements whose GET is cheap and side-effect free (tabs, pagination, next pages). Use it sparingly: a
-  preload is a real request (it carries `HX-Preloaded: true`) even if the user never clicks.
+  preload is a real request (it carries `HX-Preloaded: true`) even if the user never clicks. It only helps if the
+  browser may cache the answer: `csrf.Middleware` allows a preload five seconds and every other page none.
 - Set explicit `width`/`height` on images, `loading="lazy"` below the fold, prefer SVG/AVIF/WebP.
 
 ## 8. Security
@@ -255,19 +258,20 @@ Before finishing a task, verify:
 
 **GOTTH+ template** — a splash page plus a small example app (a hello form driven by htmx and a counter driven by Alpine). Replace this paragraph with a description of your app.
 
-- Module: `github.com/owenwexler/gotth-plus` (rename it in `go.mod` and the imports). Entry: `cmd/server/main.go`. Config via `.env` (`GoEnv`, `Port`, `DatabasePath`, `CacheURL`, `CacheKeyPrefix`, `SeedAdminKey`); see `.env.example`.
+- Module: `github.com/owenwexler/gotth-plus` (rename it in `go.mod` and the imports). Entry: `cmd/server/main.go`. Config via `.env` (`GoEnv`, `Port`, `ListenHost`, `AllowedHosts`, `DatabasePath`, `CacheURL`, `CacheKeyPrefix`, `SeedAdminKey`); see `.env.example`. `config.parse` validates them and reports every problem at once; production needs `AllowedHosts`.
 - No Node and no npm anywhere: Tailwind is the standalone CLI, and htmx, its `preload` extension, Alpine (CSP build) and `hx-optimistic` are downloaded into `static/js` by `download-js.sh` (`make js`), which needs only git and curl.
 - Dev workflow: `make setup` once, then `make dev` (Tailwind `--watch` plus `templ generate --watch` with its live-reload proxy on port 7331; templ starts the server for you). `make air` is the alternative (config in `air.toml`; excludes `*_templ.go`).
 - Before finishing: `make check` (generate, format, vet, and `make test`: unit, integration and end-to-end tests). The browser tests need `make e2e-install` once (`make setup` does it).
 - Data: SQLite (`app.db`) via GORM (`gorm.io/driver/sqlite`, CGO). `model.Example` is a placeholder model with a UUID primary key and soft-delete (`DeletedAt`).
-- Cache: optional, off while `CacheURL` is empty. `internal/cache` has the `Cache` interface, the Redis client (`cache.Connect`, `redis.go`; any Redis-compatible server works), `cache.Disabled()` (stores nothing) and `cache.CheckCache[T](ctx, c, key, ttl, fetch)`, which returns the cached value or calls `fetch`, caches its result as JSON for `ttl` and returns it. Fetch errors are never cached, and cache errors never fail a request (they are logged and fall back to `fetch`). `main.go` connects and passes the cache to `app.NewHandler(env, db, c)`; tests pass `cache.Disabled()`. Read through the cache in repositories or services, never in handlers; put the owner/user in keys for per-user data, and `c.Delete` keys when their data changes. Cache tests run against an in-memory Redis (miniredis), so no server is needed; `testContract` in `cache_test.go` is what every client must pass.
-- Wiring: routes are registered in `newMux` and the global middleware chain is built in `buildHandler`, both in `internal/app/app.go` (`app.NewHandler`, which `cmd/server/main.go` and the integration tests both call). Handlers are built in `internal/factory` (closures over repo/service/validator); `internal/handler` holds struct-based handlers (`HealthHandler`).
-- Middleware order (outermost first): request ID, security headers, compression, rate limit, cross-origin protection, body limit, CSRF.
-- Errors: htmx requests get an out of band toast with `HX-Reswap: none` (`respondWithToast` in `internal/factory`), or the error page with `HX-Reswap: innerHTML` (`respondWithErrorPage`), swapped into the request's target. `app.js` swaps any 4xx/5xx that sets `HX-Reswap`, and shows a generic error toast for network failures and other error responses. Full page loads get `view.ErrorPage`.
+- Cache: optional, off while `CacheURL` is empty. `internal/cache` has the `Cache` interface, the Redis client (`cache.Connect`, `redis.go`; any Redis-compatible server works), `cache.Disabled()` (stores nothing) and `cache.CheckCache[T](ctx, c, key, ttl, fetch)`, which returns the cached value or calls `fetch`, caches its result as JSON for `ttl` and returns it. Fetch errors are never cached, and cache errors never fail a request (they are logged and fall back to `fetch`). `cache.CheckCacheBytes` returns the stored JSON itself. A circuit breaker (`breaker.go`) skips a server that keeps failing for five seconds at a time; `Delete` and `Ping` always go through. `main.go` connects and passes the cache in `app.Deps`; tests pass `cache.Disabled()`. Read through the cache in repositories or services, never in handlers; put the owner/user in keys for per-user data, and `c.Delete` keys when their data changes. Cache tests run against an in-memory Redis (miniredis), so no server is needed; `testContract` in `cache_test.go` is what every client must pass.
+- Wiring: routes are registered in `newMux` and the global middleware chain is built in `buildHandler`, both in `internal/app/app.go` (`app.NewHandler(env, app.Deps{DB, Cache, Background})`, which `run` in `cmd/server/main.go` and the integration tests both call). Wrap every route that serves a page or changes something in `web(...)` (CSRF); static files and `/healthz` stay bare so they carry no cookie. `Deps.Background` runs work that outlives a request. Handlers are built in `internal/factory` (closures over repo/service/validator); `internal/handler` holds struct-based handlers (`HealthHandler`).
+- Middleware order (outermost first): request ID, security headers, allowed hosts, compression, recover, rate limit, cross-origin protection, body limit, then CSRF per route.
+- Errors: htmx requests get an out of band toast with `HX-Reswap: none` (`respondWithToast` in `internal/factory`), or the error page with `HX-Reswap: innerHTML` (`respondWithErrorPage`), swapped into the request's target. `app.js` swaps any 4xx/5xx that sets `HX-Reswap`, and shows a generic error toast for network failures and other error responses. Full page loads get `view.ErrorPage`. `middleware.Recover` answers a panic the same way with a 500. The status of an error comes from `apperr.Status`.
 - Forms: `data-reset-on-success` clears a form, and `data-close-on-success` closes a `<dialog>` (refocusing its input on an error), only after a real 2xx/3xx answer. Disable submit buttons while in flight with `hx-disabled-elt`.
-- Pagination: `repository.ConstantPageSize = 10`; `Paginate` clamps page size to 100.
+- Pagination: `repository.DefaultPageSize = 10`; `Paginate` clamps page size to 100.
+- Static files: `internal/assets` serves `static/` with an ETag, compressed once; an hour of caching in production (`staticMaxAge`), revalidation in development. `input.css` and dotfiles are 404.
 - Frontend: htmx (with its `preload` extension; `hx-ext="optimistic, preload"` on `<body>`, opt in per element with `preload`) + Alpine + `hx-optimistic` loaded from `/static/js` in `internal/view/layout.templ`; Tailwind v4 (`static/input.css` → `static/output.css`, both `internal/view/*.templ` and `internal/styles/*.go` are scanned).
 - Alpine uses the CSP build, which cannot evaluate inline objects or statements: register components with `Alpine.data` in `static/js/app.js` and reference them by name (`x-data="counter"`). Shared client state lives in the `globalState` Alpine store; its example fields (`pendingRequests`, `loading`, `online`) are kept current by the htmx and browser event hooks in `app.js`.
 - Seeding: `POST /seed` (development only, optionally behind `SeedAdminKey`) loads `seedData.json`; run it with `make seed` / `./seed.sh`, which handles the CSRF token.
-- Tests: unit tests sit next to their packages; integration tests (`cmd/server/integration_test.go`) drive the real mux and middleware with `httptest` on a throwaway SQLite file; E2E tests (build tag `e2e`) drive Chromium with Playwright-Go: the harness is `cmd/server/e2e_helpers_test.go` (one shared browser, a fresh context per test, `newE2EApp`/`newPage`, request and console-error recording, `delayRoute`/`failRoute`, `newTab`/`inContext`, `eventually`), app-independent checks are in `e2e_generic_test.go` (focus rings, live toast region, no third-party requests, no horizontal scroll, no-JS load, axe), and the example app's tests are in `e2e_test.go`. The axe scan runs when `AXE_CORE_JS` points at an `axe.min.js` (or one is at `cmd/server/testdata/axe.min.js`), and skips otherwise.
+- Tests: unit tests sit next to their packages; integration tests (`cmd/server/integration_test.go`) drive the real mux and middleware with `httptest` on a throwaway SQLite file; E2E tests (build tag `e2e`) drive Chromium and Firefox with Playwright-Go, or what `E2E_BROWSERS` selects (`chromium`, `firefox`, `webkit`, `chromium+firefox`, `chromium+firefox+webkit`/`all`, `blood`; unset is the default, and CI always runs all three engines). Every browser test wraps its body in `inEachBrowser(t, func(t *testing.T, b engine) {...})` (`e2e_browsers_test.go`), and `skipIn` skips one engine with a reason. The harness is `cmd/server/e2e_helpers_test.go` (a fresh context per test, `newE2EApp`/`newPage`, request and console-error recording, `delayRoute`/`failRoute`, `newTab`/`inContext`, `eventually`), app-independent checks are in `e2e_generic_test.go` (focus rings, live toast region, no third-party requests, no horizontal scroll, no-JS load, axe), and the example app's tests are in `e2e_test.go`. The axe scan runs when `AXE_CORE_JS` points at an `axe.min.js` (or one is at `cmd/server/testdata/axe.min.js`), and skips otherwise.
 - The example app is confined to the places listed under "Removing the example app" in `README.md`.

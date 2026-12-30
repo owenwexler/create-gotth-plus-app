@@ -6,12 +6,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 
 	"golang.org/x/mod/modfile"
 
@@ -71,76 +74,110 @@ func run() error {
 		return err
 	}
 
+	// each set is built in a directory of its own, so several can run at once
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		errs  []error
+		slots = make(chan struct{}, max(1, runtime.NumCPU()/2))
+	)
 	for _, o := range scaffold.DepsChoices() {
-		key := scaffold.DepsKey(o)
-		fmt.Printf("== %s\n", key)
-		dir, err := os.MkdirTemp("", "update-deps-"+key+"-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
 
-		o.Name = "app"
-		// keep the template's module path, so the saved go.mod needs no renaming
-		o.ModulePath = templateModule
-		p, err := scaffold.BuildWithoutDeps(tmpl, o, dir)
-		if err != nil {
-			return err
-		}
-		if err := p.Write(dir); err != nil {
-			return err
-		}
-
-		db, ok := modules[dbKey(o)]
-		if !ok {
-			return fmt.Errorf("%s: no modules entry for database %q", key, dbKey(o))
-		}
-		mods := append([]string{}, db...)
-		mods = append(mods, cacheModules[o.Cache]...)
-		if o.HasMethod(options.Password) {
-			mods = append(mods, passwordModules...)
-		}
-		if o.HasOAuth() {
-			mods = append(mods, oauthModules...)
-		}
-		if o.Auth == options.SupabaseAuth {
-			mods = append(mods, "github.com/alexedwards/scs/v2@latest")
-		}
-		if len(mods) > 0 {
-			if err := goCmd(dir, append([]string{"get"}, mods...)...); err != nil {
-				return err
-			}
-		}
-		if err := goCmd(dir, "mod", "tidy"); err != nil {
-			return err
-		}
-
-		dest := filepath.Join(out, key)
-		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return err
-		}
-		// go.mod is saved as go.mod.tmpl: go:embed skips directories that contain a go.mod
-		for f, stored := range map[string]string{"go.mod": "go.mod.tmpl", "go.sum": "go.sum"} {
-			b, err := os.ReadFile(filepath.Join(dir, f))
+			log, err := updateSet(tmpl, templateModule, out, o)
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Printf("== %s\n%s", scaffold.DepsKey(o), log)
 			if err != nil {
-				return err
+				errs = append(errs, fmt.Errorf("%s: %w", scaffold.DepsKey(o), err))
 			}
-			if err := os.WriteFile(filepath.Join(dest, stored), b, 0o644); err != nil {
-				return err
-			}
-		}
-		fmt.Printf("   wrote %s\n", dest)
+		})
 	}
-	return nil
+	wg.Wait()
+
+	return errors.Join(errs...)
 }
 
-func goCmd(dir string, args ...string) error {
-	fmt.Printf("   go %s\n", strings.Join(args, " "))
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+// updateSet writes the go.mod and go.sum of one set of choices, and returns what the go commands printed.
+func updateSet(tmpl fs.FS, templateModule, out string, o options.Options) (log string, err error) {
+	var printed strings.Builder
+	goCmd := func(dir string, args ...string) error {
+		fmt.Fprintf(&printed, "   go %s\n", strings.Join(args, " "))
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		cmd.Stdout = &printed
+		cmd.Stderr = &printed
+		return cmd.Run()
+	}
+
+	key := scaffold.DepsKey(o)
+	dir, err := os.MkdirTemp("", "update-deps-"+key+"-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+
+	o.Name = "app"
+	// keep the template's module path, so the saved go.mod needs no renaming
+	o.ModulePath = templateModule
+	p, err := scaffold.BuildWithoutDeps(tmpl, o, dir)
+	if err != nil {
+		return "", err
+	}
+	if err := p.Write(dir); err != nil {
+		return "", err
+	}
+
+	db, ok := modules[dbKey(o)]
+	if !ok {
+		return "", fmt.Errorf("no modules entry for database %q", dbKey(o))
+	}
+	if db != nil {
+		// The template pins the C library of its own driver. go mod tidy would keep that line as long as any
+		// module mentions the library, although nothing here is built with it.
+		if err := goCmd(dir, "mod", "edit", "-droprequire=gorm.io/driver/sqlite", "-droprequire=github.com/mattn/go-sqlite3"); err != nil {
+			return printed.String(), err
+		}
+	}
+	mods := append([]string{}, db...)
+	mods = append(mods, cacheModules[o.Cache]...)
+	if o.HasMethod(options.Password) {
+		mods = append(mods, passwordModules...)
+	}
+	if o.HasOAuth() {
+		mods = append(mods, oauthModules...)
+	}
+	if o.Auth == options.SupabaseAuth {
+		mods = append(mods, "github.com/alexedwards/scs/v2@latest")
+	}
+	if len(mods) > 0 {
+		if err := goCmd(dir, append([]string{"get"}, mods...)...); err != nil {
+			return printed.String(), err
+		}
+	}
+	if err := goCmd(dir, "mod", "tidy"); err != nil {
+		return printed.String(), err
+	}
+
+	dest := filepath.Join(out, key)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return printed.String(), err
+	}
+	// go.mod is saved as go.mod.tmpl: go:embed skips directories that contain a go.mod
+	for f, stored := range map[string]string{"go.mod": "go.mod.tmpl", "go.sum": "go.sum"} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			return printed.String(), err
+		}
+		if err := os.WriteFile(filepath.Join(dest, stored), b, 0o644); err != nil {
+			return printed.String(), err
+		}
+	}
+	fmt.Fprintf(&printed, "   wrote %s\n", dest)
+
+	return printed.String(), nil
 }
 
 // templateModulePath is the module path in the template's go.mod.

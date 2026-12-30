@@ -44,9 +44,8 @@ func TestBuildWithoutCache(t *testing.T) {
 					t.Errorf("%s still mentions the cache", f)
 				}
 			}
-			mustContain(t, p, "cmd/server/main.go", "app.NewHandler(env, db)")
-			mustContain(t, p, "cmd/server/main.go", "\t// only close the database once no handler can still be using it\n\tcloseDB(db)\n")
-			mustContain(t, p, "cmd/server/testutil_test.go", "app.NewHandler(env, db)")
+			mustContain(t, p, "cmd/server/main.go", "app.Deps{DB: db, Background: tasks}")
+			mustContain(t, p, "cmd/server/testutil_test.go", "app.Deps{DB: db, Background: tasks}")
 			mustContain(t, p, "README.md", "### Seed data")
 			mustContain(t, p, "SECURITY.md", "### Authentication and sessions")
 			if strings.Contains(string(p["internal/app/app.go"]), "cache") {
@@ -72,8 +71,8 @@ func TestBuildRedisCache(t *testing.T) {
 			mustContain(t, p, ".env", "\nCacheURL=\n")
 			mustContain(t, p, "internal/cache/redis.go", `"github.com/redis/go-redis/v9"`)
 			mustContain(t, p, "cmd/server/main.go", `"example.com/acme/demo/internal/cache"`)
-			mustContain(t, p, "cmd/server/main.go", "app.NewHandler(env, db, appCache)")
-			mustContain(t, p, "internal/app/app.go", "db *gorm.DB, c cache.Cache")
+			mustContain(t, p, "cmd/server/main.go", "app.Deps{DB: db, Cache: appCache, Background: tasks}")
+			mustContain(t, p, "internal/app/app.go", "\tCache cache.Cache\n")
 			mustContain(t, p, "cmd/server/testutil_test.go", "cache.Disabled()")
 			mustContain(t, p, "SECURITY.md", "### Server-side cache")
 		})
@@ -109,7 +108,8 @@ func TestBuildMemcachedCache(t *testing.T) {
 			mustContain(t, p, "AGENTS.md", "the Memcached client (`cache.Connect`, `memcached.go`")
 			mustContain(t, p, "SECURITY.md", "The client sends no password and no TLS")
 			mustContain(t, p, "internal/cache/memcached.go", `"github.com/bradfitz/gomemcache/memcache"`)
-			mustContain(t, p, "cmd/server/main.go", "app.NewHandler(env, db, appCache)")
+			mustContain(t, p, "internal/cache/memcached.go", "newBreaker(&memcachedCache{")
+			mustContain(t, p, "cmd/server/main.go", "app.Deps{DB: db, Cache: appCache, Background: tasks}")
 		})
 	}
 }

@@ -1,6 +1,6 @@
 package helper
 
-// Define a reusable generic ternary helper
+// Ternary returns vTrue when cond holds and vFalse otherwise. Both values are evaluated either way.
 func Ternary[T any](cond bool, vTrue, vFalse T) T {
 	if cond {
 		return vTrue
@@ -8,7 +8,7 @@ func Ternary[T any](cond bool, vTrue, vFalse T) T {
 	return vFalse
 }
 
-// Reusable count function
+// Count returns how many items of slice pass test.
 func Count[T any](slice []T, test func(T) bool) int {
 	count := 0
 	for _, item := range slice {

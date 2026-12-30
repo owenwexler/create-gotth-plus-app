@@ -18,8 +18,8 @@ import (
 //
 // The URL looks like memcached://host:11211, or memcached://host1:11211,host2:11211 for several
 // servers (keys are spread over them). Connect looks the host names up but doesn't contact the
-// servers: call Ping to check them. A cache that is down slows requests by at most the 500ms
-// timeout, since CheckCache falls back to the database.
+// servers: call Ping to check them. Each call waits at most 500ms, and a cache that keeps failing is skipped
+// for a few seconds at a time (breaker), so CheckCache then goes to the database at once.
 //
 // The client has no passwords and no TLS, so the servers must be on a private network or localhost.
 // For TLS, set the memcache.Client's DialContext to a tls.Dialer's.
@@ -40,7 +40,7 @@ func Connect(cacheURL, keyPrefix string) (Cache, error) {
 	client.Timeout = 500 * time.Millisecond
 	client.MaxIdleConns = 10
 
-	return WithPrefix(&memcachedCache{client: client}, keyPrefix), nil
+	return WithPrefix(newBreaker(&memcachedCache{client: client}), keyPrefix), nil
 }
 
 // parseMemcachedURL returns the host:port of each server in a memcached://host:port[,host:port] URL.
@@ -85,6 +85,15 @@ func expiration(ttl time.Duration, now time.Time) int32 {
 	return int32(min(secs, math.MaxInt32))
 }
 
+// callerError marks a key Memcached cannot store as the caller's mistake, so the breaker doesn't take it for
+// a server that is down.
+func callerError(err error) error {
+	if errors.Is(err, memcache.ErrMalformedKey) {
+		return fmt.Errorf("%w: %w", errCaller, err)
+	}
+	return err
+}
+
 func (c *memcachedCache) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -94,7 +103,7 @@ func (c *memcachedCache) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, ErrMiss
 	}
 	if err != nil {
-		return nil, err
+		return nil, callerError(err)
 	}
 	return item.Value, nil
 }
@@ -106,7 +115,7 @@ func (c *memcachedCache) Set(ctx context.Context, key string, value []byte, ttl 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.client.Set(&memcache.Item{Key: key, Value: value, Expiration: expiration(ttl, time.Now())})
+	return callerError(c.client.Set(&memcache.Item{Key: key, Value: value, Expiration: expiration(ttl, time.Now())}))
 }
 
 func (c *memcachedCache) Delete(ctx context.Context, keys ...string) error {
@@ -116,7 +125,7 @@ func (c *memcachedCache) Delete(ctx context.Context, keys ...string) error {
 			return err
 		}
 		if err := c.client.Delete(key); err != nil && !errors.Is(err, memcache.ErrCacheMiss) {
-			errs = append(errs, err)
+			errs = append(errs, callerError(err))
 		}
 	}
 	return errors.Join(errs...)

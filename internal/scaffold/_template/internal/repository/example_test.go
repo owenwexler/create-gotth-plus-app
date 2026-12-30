@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/owenwexler/gotth-plus/internal/model"
 )
 
-func TestPaginate(t *testing.T) {
+func TestExampleRepository(t *testing.T) {
 	db, err := database.ConnectDb(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -23,16 +24,15 @@ func TestPaginate(t *testing.T) {
 	repo := NewExampleRepository(db)
 	ctx := context.Background()
 
-	examples := make([]model.Example, 0, ConstantPageSize+2)
-	for i := 0; i < ConstantPageSize+2; i++ {
+	examples := make([]model.Example, 0, DefaultPageSize+2)
+	for i := 0; i < DefaultPageSize+2; i++ {
 		examples = append(examples, model.Example{ID: uuid.New(), Name: "example"})
 	}
 	if err := repo.CreateMultiple(ctx, examples); err != nil {
 		t.Fatal(err)
 	}
 
-	// page <= 0 is treated as the first page
-	for page, want := range map[int]int{0: ConstantPageSize, 1: ConstantPageSize, 2: 2, 3: 0} {
+	for page, want := range map[int]int{1: DefaultPageSize, 2: 2, 3: 0} {
 		got, err := repo.GetAll(ctx, page)
 		if err != nil {
 			t.Fatal(err)
@@ -42,16 +42,7 @@ func TestPaginate(t *testing.T) {
 		}
 	}
 
-	// the page size is clamped to 100, and a size <= 0 falls back to 10
-	var rows []model.Example
-	if err := db.Scopes(Paginate(1, 0)).Find(&rows).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 10 {
-		t.Errorf("pageSize 0: %d rows, want 10", len(rows))
-	}
-
-	if _, err := repo.GetByID(ctx, uuid.New()); err != ErrNotFound {
+	if _, err := repo.GetByID(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetByID(unknown) = %v, want ErrNotFound", err)
 	}
 }

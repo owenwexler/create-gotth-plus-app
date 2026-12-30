@@ -12,9 +12,8 @@ import (
 // the template version each replacement was written against. When gotth-plus changes one of them,
 // generation fails until the replacement has been reviewed and the hash updated.
 var replacedFiles = map[string]string{
-	"internal/database/database.go": "5a9d9edb553e97024c64ae070dea83eb50d3dafdef01be5e86021621c2e62bff",
-	"air.toml":                      "97d30276e3a1e649d03f82c483c8e18478821fbd23a83917dd991ebbf5d23579",
-	"internal/app/app.go":           "52e6a92d920b6515731b71dbf3d13fa9a12581f516948bd309ff5eb1b563fea8",
+	"internal/database/database.go": "c0c5ccd4cb18df473434690cffbd9724838b977f0388f1f3d5c2e72e23a56a24",
+	"internal/app/app.go":           "0b3ac2895a37e3f095b2034be94a4727e2b31218fffed5e94ede0c391280cba0",
 	"internal/view/pages.templ":     "1cbb98dfb1c14e4717c7fd6f4441ff9fbf42bf22e211fdc816ce1104100ecd56",
 	"internal/view/pages_templ.go":  "5981d202c9c7cc121fef933f185d6ca25c9d047dfacb4f04b5a68320a40b7aa8",
 }
@@ -113,6 +112,10 @@ func applyDatabase(p Project, o options.Options, templateModule, dbName string) 
 	return nil // CGO SQLite is the template as it is
 }
 
+// sqliteCLibraryNote is what SECURITY.md says about the CGO driver.
+const sqliteCLibraryNote = "- `mattn/go-sqlite3` is a C library. Keep it updated: `govulncheck` does not look at C code, so its\n" +
+	"  clean result says nothing about SQLite itself.\n"
+
 // pureGoSQLite swaps mattn/go-sqlite3 for glebarez/sqlite. Both are GORM drivers in a package named
 // sqlite with the same Open function, so only the import and the docs change.
 func pureGoSQLite(p Project) error {
@@ -121,7 +124,7 @@ func pureGoSQLite(p Project) error {
 		{"README.md", " and a C compiler (the SQLite driver uses CGO)", " (the SQLite driver is pure Go, so no C compiler is needed)"},
 		{"AGENTS.md", "(`gorm.io/driver/sqlite`, CGO)", "(`github.com/glebarez/sqlite`, pure Go: no CGO, builds with `CGO_ENABLED=0`)"},
 		{"SECURITY.md",
-			"- `mattn/go-sqlite3` is a C library. Keep it updated and watch `govulncheck` for it.\n",
+			sqliteCLibraryNote,
 			"- The SQLite driver (`glebarez/sqlite` on `glebarez/go-sqlite`) is SQLite translated to Go, not the C\n" +
 				"  library. SQLite's security fixes reach it only when it is retranslated, so keep it updated and\n" +
 				"  watch `govulncheck` for it.\n"},
@@ -187,6 +190,13 @@ func CreateDatabaseCommand(d options.Database, dbName string) string {
 func serverDatabase(p Project, d options.Database, mod, dbName string) error {
 	s := servers[d]
 
+	// tests of the SQLite file
+	const sqliteTest = "internal/database/database_test.go"
+	if _, ok := p[sqliteTest]; !ok {
+		return fmt.Errorf("%s: not in template", sqliteTest)
+	}
+	delete(p, sqliteTest)
+
 	// database.go is replaced, and dbtest added, from _variants/<database>
 	if _, err := p.overlay(string(d)); err != nil {
 		return err
@@ -213,15 +223,28 @@ func serverDatabase(p Project, d options.Database, mod, dbName string) error {
 		}
 	}
 
+	for _, f := range []string{"internal/repository/example_test.go", "internal/repository/paginate_test.go"} {
+		if err := p.edits([]edit{
+			{f, "\tdb, err := database.ConnectDb(filepath.Join(t.TempDir(), \"test.db\"))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n", "\tdb := dbtest.Open(t)\n"},
+			{f, "\t\"path/filepath\"\n", ""},
+			{f, "\"" + mod + "/internal/database\"\n", "\"" + mod + "/internal/database/dbtest\"\n"},
+		}); err != nil {
+			return err
+		}
+	}
+	if err := p.replaceSpan("SECURITY.md", "| Private database file |", "|\n", ""); err != nil {
+		return err
+	}
+
 	return p.edits([]edit{
 		// configuration: a required connection string instead of an optional file path
 		{"internal/config/config.go",
 			"\t// DatabasePath is the SQLite file. Defaults to app.db.\n\tDatabasePath string\n",
 			"\t// DatabaseURL is the " + s.label + " connection " + s.urlKind + ". Required.\n\tDatabaseURL string\n"},
-		{"internal/config/config.go", "\t\tDatabasePath: os.Getenv(\"DatabasePath\"),\n", "\t\tDatabaseURL: os.Getenv(\"DatabaseURL\"),\n"},
+		{"internal/config/config.go", "\t\tDatabasePath: get(\"DatabasePath\"),\n", "\t\tDatabaseURL: get(\"DatabaseURL\"),\n"},
 		{"internal/config/config.go",
 			"\tif env.DatabasePath == \"\" {\n\t\tenv.DatabasePath = \"app.db\"\n\t}\n",
-			"\tif env.DatabaseURL == \"\" {\n\t\tpanic(\"DatabaseURL must be set\")\n\t}\n"},
+			"\tif env.DatabaseURL == \"\" {\n\t\tfail(\"DatabaseURL must be set\")\n\t}\n"},
 		{"cmd/server/main.go", "database.ConnectDb(env.DatabasePath)", "database.ConnectDb(env.DatabaseURL)"},
 		{".env.example", "# Optional. SQLite database file; defaults to app.db.\nDatabasePath=app.db\n", envBlock},
 		{".gitignore", "\n# DB\n*.db\n*.db-shm\n*.db-wal\n", ""},
@@ -234,19 +257,20 @@ func serverDatabase(p Project, d options.Database, mod, dbName string) error {
 			"\tdb, err := database.ConnectDb(filepath.Join(t.TempDir(), \"test.db\"))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tt.Cleanup(func() { closeDB(db) })\n",
 			"\t// a fresh database on the test server, dropped when the test ends\n\tdb := dbtest.Open(t)\n"},
 		{"cmd/server/testutil_test.go", "\"" + mod + "/internal/database\"\n", "\"" + mod + "/internal/database/dbtest\"\n"},
-		{"internal/repository/repository_test.go",
-			"\tdb, err := database.ConnectDb(filepath.Join(t.TempDir(), \"test.db\"))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n",
-			"\tdb := dbtest.Open(t)\n"},
-		{"internal/repository/repository_test.go", "\t\"path/filepath\"\n", ""},
-		{"internal/repository/repository_test.go", "\"" + mod + "/internal/database\"\n", "\"" + mod + "/internal/database/dbtest\"\n"},
+		{"internal/config/config_test.go", "\t\t\"AllowedHosts\": \"example.com\",\n", "\t\t\"AllowedHosts\": \"example.com\",\n\t\t\"DatabaseURL\":  \"db.example\",\n"},
+		{"internal/config/config_test.go", "// development needs only a mode and a port, and", "// development needs only a mode, a port and a database, and"},
+		{"internal/config/config_test.go", "\"Port\": \"3000\"}", "\"Port\": \"3000\", \"DatabaseURL\": \"db.example\"}"},
+		{"cmd/server/main_test.go", "DatabasePath: filepath.Join(t.TempDir(), \"test.db\")", "DatabaseURL: dbtest.URL(t)"},
+		{"cmd/server/main_test.go", "\t\"path/filepath\"\n", ""},
+		{"cmd/server/main_test.go", "\t\"" + mod + "/internal/config\"\n", "\t\"" + mod + "/internal/config\"\n\t\"" + mod + "/internal/database/dbtest\"\n"},
 
 		// docs
 		{"README.md", "on SQLite and GORM", "on " + s.label + " and GORM"},
 		{"README.md", " and a C compiler (the SQLite driver uses CGO)", ", and a " + s.label + " server (local or in the cloud)"},
-		{"README.md", "  database/         SQLite connection (GORM)\n", "  database/         " + s.label + " connection pool (GORM); dbtest/ makes throwaway test databases\n"},
+		{"README.md", "  database/         SQLite connection (GORM) and the query log\n", "  database/         " + s.label + " connection pool (GORM) and the query log; dbtest/ makes throwaway test databases\n"},
 		{"README.md", "throwaway SQLite\n", "throwaway " + s.label + "\n"},
 		{"README.md", "### The JavaScript libraries\n", readmeSection + "### The JavaScript libraries\n"},
-		{"AGENTS.md", "(`GoEnv`, `Port`, `DatabasePath`, ", "(`GoEnv`, `Port`, `DatabaseURL`, `TestDatabaseURL`, "},
+		{"AGENTS.md", "`AllowedHosts`, `DatabasePath`, ", "`AllowedHosts`, `DatabaseURL`, `TestDatabaseURL`, "},
 		{"AGENTS.md",
 			"- Data: SQLite (`app.db`) via GORM (`gorm.io/driver/sqlite`, CGO).",
 			"- Data: " + s.label + " via GORM (`" + s.driver + "`); the pool is configured in `internal/database`. `DatabaseURL` is required."},
@@ -254,14 +278,15 @@ func serverDatabase(p Project, d options.Database, mod, dbName string) error {
 			"on a throwaway " + s.label + " database (`internal/database/dbtest`: one per test, created on `TestDatabaseURL` or `DatabaseURL` and dropped afterwards, so a " + s.label + " server must be running);"},
 		{"SECURITY.md", "### Data: SQLite and GORM", "### Data: " + s.label + " and GORM"},
 		{"SECURITY.md",
-			"- `mattn/go-sqlite3` is a C library. Keep it updated and watch `govulncheck` for it.\n",
+			sqliteCLibraryNote,
 			"- **Connect over TLS** to any server that isn't localhost: " + s.tlsHint + ". Plain connections are\n" +
 				"  only for a local server.\n" +
 				"- **Least privilege:** the app logs in as its own user with only the privileges it needs, never\n" +
 				"  as a superuser or root. The tests need " + s.testPrivs + "; keep that user away from production.\n"},
 		{"SECURITY.md",
 			"- [ ] `DatabasePath` points outside `static/` and outside any directory the web server serves.\n" +
-				"      The database file and its `-wal`/`-shm` files are readable only by the app's user (`chmod 600`).\n",
+				"      The database file and its `-wal`/`-shm` files are readable only by the app's user. The app creates\n" +
+				"      them that way; for a file that existed before, run `chmod 600`.\n",
 			"- [ ] `DatabaseURL` comes from the secret store, connects over TLS, and logs in as a user with\n" +
 				"      only the privileges the app needs. `TestDatabaseURL` is not set in production.\n"},
 		{"SECURITY.md",

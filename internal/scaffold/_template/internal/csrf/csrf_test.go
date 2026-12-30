@@ -3,6 +3,7 @@ package csrf
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +20,9 @@ func issue(t *testing.T, h http.Handler) string {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q; a page with one visitor's token must not be stored", got)
+	}
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == CookieName {
 			if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
@@ -81,4 +85,35 @@ func wrongToken(token string) string {
 		first = "y"
 	}
 	return first + token[1:]
+}
+
+// A preload may be kept for the click that follows, but only by the visitor's own browser, and never the
+// response that sets the cookie.
+func TestOnlyPreloadsMayBeCached(t *testing.T) {
+	handler := Middleware(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	cookie := &http.Cookie{Name: CookieName, Value: strings.Repeat("a", tokenLen)}
+
+	for _, tt := range []struct {
+		name, method, preloaded string
+		cookie                  bool
+		want                    string
+	}{
+		{"a page", "GET", "", true, "no-store"},
+		{"a preload", "GET", "true", true, "private, max-age=5"},
+		{"a preload that sets the cookie", "GET", "true", false, "no-store"},
+		{"a mutation that says it is a preload", "POST", "true", true, "no-store"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "/", nil)
+			req.Header.Set("HX-Preloaded", tt.preloaded)
+			if tt.cookie {
+				req.AddCookie(cookie)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if got := rec.Header().Get("Cache-Control"); got != tt.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

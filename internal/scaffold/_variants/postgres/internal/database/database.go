@@ -1,3 +1,4 @@
+// Package database opens the app's database.
 package database
 
 import (
@@ -11,7 +12,8 @@ import (
 // ConnectDb opens a connection pool to the Postgres database at url, for example
 // postgres://user:password@localhost:5432/app?sslmode=disable.
 func ConnectDb(url string) (*gorm.DB, error) {
-	db, err := gorm.Open(postgres.Open(url), &gorm.Config{})
+	// no PrepareStmt here: the driver (pgx) already prepares statements and keeps them per connection
+	db, err := gorm.Open(postgres.Open(url), &gorm.Config{Logger: queryLogger{}})
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}

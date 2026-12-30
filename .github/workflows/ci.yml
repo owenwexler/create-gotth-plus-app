@@ -112,13 +112,15 @@ jobs:
               continue # it needs a database to start; building it is the check
             fi
             # read-only root filesystem, the SQLite file on a volume (SECURITY.md, "Containers and hosting")
-            docker run -d --name "run-$name" --read-only -v "data-$name:/data" -p 18080:8080 "app-$name"
+            docker run -d --name "run-$name" --read-only -e AllowedHosts=localhost -v "data-$name:/data" -p 18080:8080 "app-$name"
             for _ in $(seq 1 30); do curl -fsS http://localhost:18080/healthz && break; sleep 1; done
             curl -fsS http://localhost:18080/healthz
             curl -fsS -o /dev/null http://localhost:18080/static/output.css
             curl -fsS -o /dev/null http://localhost:18080/static/js/htmx.min.js
             curl -fsS -o /dev/null http://localhost:18080/static/js/htmx-ext-preload.min.js
             curl -fsSI http://localhost:18080/ | grep -i '^strict-transport-security'
+            status="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: not-mine.example' http://localhost:18080/)"
+            if [ "$status" != 421 ]; then echo "app-$name answers another host with $status, not 421"; exit 1; fi
             docker rm -f "run-$name"
           done
 
@@ -148,9 +150,9 @@ jobs:
           echo "e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc  $RUNNER_TEMP/tailwindcss" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/tailwindcss"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Chromium for the browser tests
+      - name: Chromium, Firefox and WebKit for the browser tests (in CI they always run in all three)
         working-directory: ${{ runner.temp }}/app
-        run: go run github.com/mxschmitt/playwright-go/cmd/playwright install --with-deps chromium
+        run: make e2e-install WITH_DEPS=1
       - name: make test in the generated project
         working-directory: ${{ runner.temp }}/app
         run: make test
