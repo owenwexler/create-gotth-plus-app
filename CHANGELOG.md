@@ -4,6 +4,12 @@ What changes in the projects `create-gotth-plus-app` creates. A project that exi
 bring changes over, follow the [GOTTH+ changelog](https://github.com/owenwexler/gotth-plus/blob/main/CHANGELOG.md),
 which lists the breaking changes and what to do about each.
 
+## 1.1.1 (2026-12-30)
+
+- Fixed a test in projects with sign-in of any kind: `TestKeyLimiterIsCapped` failed about once in a hundred runs,
+  by chance. The limiter itself was right and has not changed. If you created such a project with 1.1.0, copy the
+  test from `internal/auth/auth_test.go` of a new one.
+
 ## 1.1 (2026-12-30)
 
 New projects are GOTTH+ 1.1.
