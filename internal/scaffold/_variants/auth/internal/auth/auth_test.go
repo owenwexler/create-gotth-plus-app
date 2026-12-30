@@ -23,14 +23,20 @@ func TestKeyLimiter(t *testing.T) {
 func TestKeyLimiterIsCapped(t *testing.T) {
 	l := NewKeyLimiter(time.Hour, 1)
 	l.max = 10
+	allowed := 0
 	for i := range 5 * overflowKeys {
-		l.Allow(fmt.Sprintf("user%d@example.com", i))
+		if l.Allow(fmt.Sprintf("user%d@example.com", i)) {
+			allowed++
+		}
 	}
-	if got := len(l.keys); got > l.max+overflowKeys {
-		t.Errorf("%d keys kept, want at most %d", got, l.max+overflowKeys)
+	// One attempt for each of the first keys, then one for each shared bucket. Which buckets the keys share is
+	// random, and some may stay unused, so count the attempts and don't expect a certain key to be refused.
+	most := l.max + overflowKeys
+	if got := len(l.keys); got > most {
+		t.Errorf("%d keys kept, want at most %d", got, most)
 	}
-	if l.Allow("one-more@example.com") {
-		t.Error("a new key gets a fresh burst although every shared bucket is empty")
+	if allowed > most {
+		t.Errorf("%d attempts allowed, want at most %d", allowed, most)
 	}
 	if l.Allow("user0@example.com") {
 		t.Error("a key from before the cap lost its bucket")
